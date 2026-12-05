@@ -92,10 +92,25 @@ function VS:CreateAutomationSettingsContents(parentFrame)
     end)
     VS:AddTooltip(deviceVolumesCheck, "Track and restore master volume levels independently for each hardware output device.")
 
+    local followDefaultCheck = CreateFrame("CheckButton", nil, contentFrame, "UICheckButtonTemplate")
+    followDefaultCheck:SetPoint("TOPLEFT", lfgCheck, "BOTTOMLEFT", 0, -5)
+    followDefaultCheck.text:SetFontObject("GameFontNormal")
+    followDefaultCheck.text:SetText("Follow System Default Audio")
+    followDefaultCheck:SetChecked(db.automation.followSystemDefaultAudio == true)
+
+    followDefaultCheck:SetScript("OnClick", function(self)
+        db.automation.followSystemDefaultAudio = self:GetChecked()
+        if VS.Presets and VS.Presets.RefreshEventState then
+            VS.Presets:RefreshEventState()
+        end
+        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+    end)
+    VS:AddTooltip(followDefaultCheck, "Refresh WoW's audio when the system output device changes. Works when Game Sound Output is set to System Default.")
+
     local separator1 = contentFrame:CreateTexture(nil, "ARTWORK")
     separator1:SetHeight(1)
     separator1:SetPoint("LEFT", enableCheck, "LEFT", -10, 0)
-    separator1:SetPoint("TOP", lfgCheck, "BOTTOM", 0, -10)
+    separator1:SetPoint("TOP", followDefaultCheck, "BOTTOM", 0, -10)
     separator1:SetWidth(540)
     separator1:SetColorTexture(1, 1, 1, 0.2)
 

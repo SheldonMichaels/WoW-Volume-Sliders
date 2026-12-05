@@ -41,6 +41,7 @@ Quick-access vertical volume sliders for every WoW sound channel, right from you
 ### Sliders & Sound Control
 - **12 vertical volume sliders** covering Master, Effects, Music, Ambience, Dialog, Warnings, Gameplay, Pings, Voice Chat, Voice Ducking, Mic Volume, and Mic Sensitivity — each with per-channel mute toggles and stepper arrows that snap to the nearest 5 %.
 - **Output device selector** with automatic per-device volume memory, plus a one-click Positional Audio toggle ("Sound at Character").
+- **Follow System Default Audio** in Automation refreshes game audio when the system output device changes while WoW is set to System Default.
 
 ### Minimap Integration
 - **Two icon styles** — classic ringed button or a minimalist speaker that auto-fades when idle.

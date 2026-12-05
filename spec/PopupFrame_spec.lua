@@ -174,4 +174,37 @@ describe("PopupFrame behavioral tests", function()
 
         setTextSpy:revert()
     end)
+
+    it("restores the Master slider value text when SetMasterSliderLocked unlocks", function()
+        local master = VS.sliders["Sound_MasterVolume"]
+        assert.is_not_nil(master)
+        assert.is_function(VS.SetMasterSliderLocked)
+
+        _G.SetCVar("Sound_MasterVolume", "0.45")
+        VS:SetMasterSliderLocked(true)
+        assert.is_true(master.isSwitching)
+        assert.are.equal("|cff888888Switching...|r", master.valueText:GetText())
+
+        VS:SetMasterSliderLocked(false)
+        assert.is_false(master.isSwitching)
+        assert.are.equal("45%", master.valueText:GetText())
+    end)
+
+    it("keeps the Master knob at the requested value during an ordinary drag", function()
+        local master = VS.sliders["Sound_MasterVolume"]
+        local previousVolume = _G.GetCVar("Sound_MasterVolume")
+        _G.SetCVar("Sound_MasterVolume", "0.45")
+        function master:SetValue(value)
+            self.value = value
+            self:GetScript("OnValueChanged")(self, value)
+        end
+
+        master:SetValue(0.25)
+
+        local appliedVolume = _G.GetCVar("Sound_MasterVolume")
+        _G.SetCVar("Sound_MasterVolume", previousVolume)
+        assert.are.equal("0.75", appliedVolume)
+        assert.are.equal(0.25, master.value)
+        assert.are.equal("75%", master.valueText:GetText())
+    end)
 end)

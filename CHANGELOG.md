@@ -1,4 +1,14 @@
-# Changelog (v3.12.1)
+# Changelog (v3.13.0-beta2)
+
+## v3.13.0-beta2 — 2026-12-05
+
+### Fixed
+- **Follow System Default Audio** now refreshes only when WoW reports a different default device, avoiding repeated audio cutouts from duplicate notifications. Switching devices in WoW’s settings during a refresh now restores the new device’s saved volume.
+
+## v3.13.0-beta1 — 2026-12-05
+
+### Added
+- **Follow System Default Audio** lets WoW follow your system audio output when you switch between devices, such as speakers and a headset. To try it, set WoW’s **Game Sound Output** to **System Default** and enable **Follow System Default Audio** under **Volume Sliders → Automation**.
 
 ## v3.12.1 — 2026-11-27
 
