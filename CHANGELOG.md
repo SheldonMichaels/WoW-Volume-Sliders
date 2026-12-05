@@ -1,4 +1,9 @@
-# Changelog (v3.12.1)
+# Changelog (v3.13.0-beta1)
+
+## v3.13.0-beta1 — 2026-12-05
+
+### Added
+- **Follow System Default Audio** lets WoW follow your system audio output when you switch between devices, such as speakers and a headset. To try it, set WoW’s **Game Sound Output** to **System Default** and enable **Follow System Default Audio** under **Volume Sliders → Automation**.
 
 ## v3.12.1 — 2026-11-27
 
