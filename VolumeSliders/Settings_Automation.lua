@@ -100,7 +100,9 @@ function VS:CreateAutomationSettingsContents(parentFrame)
 
     followDefaultCheck:SetScript("OnClick", function(self)
         db.automation.followSystemDefaultAudio = self:GetChecked()
-        VS.Presets:RefreshEventState()
+        if VS.Presets and VS.Presets.RefreshEventState then
+            VS.Presets:RefreshEventState()
+        end
         PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
     end)
     VS:AddTooltip(followDefaultCheck, "Refresh WoW's audio when the system output device changes. Works when Game Sound Output is set to System Default.")

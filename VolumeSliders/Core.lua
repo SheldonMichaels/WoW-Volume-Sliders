@@ -87,6 +87,8 @@ VS.session = {
     isSettingInternal = false,
     -- Hardware restart flag to gate CVAR_UPDATE during device switches.
     isHardwareColdBoot = false,
+    -- Distinguishes background System Default preset-restoration recovery from explicit device recovery.
+    isRestorePresetRecovery = false,
 
     -- PERFORMANCE CACHE:
     -- Tracks changes to the set of active presets to avoid redundant string work.
@@ -577,6 +579,7 @@ function VS:CancelHardwareRecovery()
         sess.recoverySafetyTimer = nil
     end
     sess.isHardwareColdBoot = false
+    sess.isRestorePresetRecovery = false
 
     -- [UI] Ensure the Master slider is unlocked
     if self.SetMasterSliderLocked then
@@ -596,9 +599,12 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName, restorePrese
 
     -- [ENFORCEMENT LOOP PROTECTION]
     -- On some systems, SetCVar calls can trigger a SOUND_DEVICE_UPDATE event.
-    -- Ignore re-entrant device events. A manual selection with a target volume can supersede recovery.
+    -- Ignore re-entrant device events. A manual selection or an external switch away from
+    -- System Default can supersede an active recovery.
     if sess.recoveryTicker then
-        if not targetVolume then return end
+        local canSupersede = targetVolume ~= nil
+            or (sess.isRestorePresetRecovery and not restorePresetState and GetCVar("Sound_OutputDriverIndex") ~= "0")
+        if not canSupersede then return end
         self:CancelHardwareRecovery()
     end
 
@@ -607,6 +613,7 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName, restorePrese
 
     -- [GATING] Enable the hardware cold boot flag to ignore engine-initiated CVAR_UPDATEs.
     sess.isHardwareColdBoot = true
+    sess.isRestorePresetRecovery = (restorePresetState == true)
 
     -- [UI] Lock the Master slider and show the "Switching..." indicator.
     if self.SetMasterSliderLocked then

@@ -729,6 +729,52 @@ function VS:CreateOptionsFrame()
     end
     dropdown.RefreshText = RefreshDropdownText
 
+    --- UI locking for the Master slider during hardware restarts.
+    -- Defined on VS for global access by Core.lua during both manual and automatic recovery.
+    function VS:SetMasterSliderLocked(isLocked)
+        local slider = self.sliders and self.sliders["Sound_MasterVolume"]
+        if not slider or (not isLocked and not slider.isSwitching) then return end
+
+        if isLocked then
+            slider.isSwitching = true
+            slider:EnableMouse(false)
+            slider.upBtn:EnableMouse(false)
+            slider.downBtn:EnableMouse(false)
+            -- Dim the visual elements
+            slider.thumb:SetDesaturated(true)
+            slider.thumb:SetAlpha(0.4)
+            slider.trackTop:SetAlpha(0.3)
+            slider.trackMiddle:SetAlpha(0.3)
+            slider.trackBottom:SetAlpha(0.3)
+            slider.upTex:SetDesaturated(true)
+            slider.upTex:SetAlpha(0.4)
+            slider.downTex:SetDesaturated(true)
+            slider.downTex:SetAlpha(0.4)
+            -- Show switching indicator
+            slider.valueText:SetText("|cff888888Switching...|r")
+        else
+            slider.isSwitching = false
+            slider:EnableMouse(true)
+            slider.upBtn:EnableMouse(true)
+            slider.downBtn:EnableMouse(true)
+            -- Restore visuals (UpdateAppearance will fix styles)
+            slider.thumb:SetDesaturated(false)
+            slider.thumb:SetAlpha(1)
+            slider.trackTop:SetAlpha(1)
+            slider.trackMiddle:SetAlpha(1)
+            slider.trackBottom:SetAlpha(1)
+            slider.upTex:SetDesaturated(false)
+            slider.upTex:SetAlpha(1)
+            slider.downTex:SetDesaturated(false)
+            slider.downTex:SetAlpha(1)
+            -- Apply the correct appearance style (knob/arrow style) and restore value text
+            self:UpdateAppearance()
+            if slider.RefreshValue then
+                slider:RefreshValue()
+            end
+        end
+    end
+
     -- OnClick: toggle the dropdown list and populate it with available
     -- output devices from the sound system.
     dropdown:SetScript("OnClick", function(self)
@@ -842,54 +888,6 @@ function VS:CreateOptionsFrame()
                     local targetVol = currentMaster
                     if db.automation.enableDeviceVolumes then
                         targetVol = tonumber(db.hardware.deviceVolumes[name]) or currentMaster
-                    end
-
-                    ---------------------------------------------------------
-                    -- Visual Disable: dim the Master slider during recovery
-                    ---------------------------------------------------------
-                    local masterSlider = VS.sliders and VS.sliders["Sound_MasterVolume"]
-
-                    --- UI locking for the Master slider during hardware restarts.
-                    -- Defined locally here but attached to VS for global access by Core.lua.
-                    function VS:SetMasterSliderLocked(isLocked)
-                        local slider = self.sliders and self.sliders["Sound_MasterVolume"]
-                        if not slider then return end
-
-                        if isLocked then
-                            slider.isSwitching = true
-                            slider:EnableMouse(false)
-                            slider.upBtn:EnableMouse(false)
-                            slider.downBtn:EnableMouse(false)
-                            -- Dim the visual elements
-                            slider.thumb:SetDesaturated(true)
-                            slider.thumb:SetAlpha(0.4)
-                            slider.trackTop:SetAlpha(0.3)
-                            slider.trackMiddle:SetAlpha(0.3)
-                            slider.trackBottom:SetAlpha(0.3)
-                            slider.upTex:SetDesaturated(true)
-                            slider.upTex:SetAlpha(0.4)
-                            slider.downTex:SetDesaturated(true)
-                            slider.downTex:SetAlpha(0.4)
-                            -- Show switching indicator
-                            slider.valueText:SetText("|cff888888Switching...|r")
-                        else
-                            slider.isSwitching = false
-                            slider:EnableMouse(true)
-                            slider.upBtn:EnableMouse(true)
-                            slider.downBtn:EnableMouse(true)
-                            -- Restore visuals (UpdateAppearance will fix styles)
-                            slider.thumb:SetDesaturated(false)
-                            slider.thumb:SetAlpha(1)
-                            slider.trackTop:SetAlpha(1)
-                            slider.trackMiddle:SetAlpha(1)
-                            slider.trackBottom:SetAlpha(1)
-                            slider.upTex:SetDesaturated(false)
-                            slider.upTex:SetAlpha(1)
-                            slider.downTex:SetDesaturated(false)
-                            slider.downTex:SetAlpha(1)
-                            -- Apply the correct appearance style (knob/arrow style)
-                            self:UpdateAppearance()
-                        end
                     end
 
                     -- Lock the UI visually
