@@ -59,6 +59,22 @@ describe("VolumeSliders Settings Automation Module", function()
         assert.equal("Test Preset", VS.fishingDropdown:GetDefaultText())
     end)
 
+    it("persists the system default audio checkbox and refreshes device event registration", function()
+        local checkbox
+        VS.AddTooltip = function(_, frame, tooltip)
+            if tooltip:find("Refresh WoW's audio", 1, true) then checkbox = frame end
+        end
+        VS:CreateAutomationSettingsContents(CreateFrame("Frame"))
+        assert.is_not_nil(checkbox)
+        assert.is_false(checkbox:GetChecked())
+
+        checkbox:SetChecked(true)
+        checkbox:GetScript("OnClick")(checkbox)
+
+        assert.is_true(_G.VolumeSlidersMMDB.automation.followSystemDefaultAudio)
+        assert.spy(VS.Presets.RefreshEventState).was_called(1)
+    end)
+
     it("RefreshAutomationProfiles should update dropdown menu states", function()
         local parent = CreateFrame("Frame")
         VS:CreateAutomationSettingsContents(parent)

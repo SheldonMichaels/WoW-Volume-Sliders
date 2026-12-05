@@ -54,12 +54,12 @@ describe("V10 to V11 Database Migration", function()
         _G.CreateFrame = realCreateFrame
     end)
 
-    it("normalizes None+Scroll to Scroll and stamps schemaVersion 11", function()
+    it("normalizes None+Scroll to Scroll and advances to the current schema", function()
         local db = _G.VolumeSlidersMMDB
 
         initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
 
-        assert.are.equal(11, db.schemaVersion)
+        assert.are.equal(12, db.schemaVersion)
         assert.are.equal(2, #db.minimap.mouseActions)
         assert.are.equal("Scroll", db.minimap.mouseActions[1].trigger)
         assert.are.equal("SCROLL_VOLUME", db.minimap.mouseActions[1].effect)
@@ -76,7 +76,7 @@ describe("V10 to V11 Database Migration", function()
 
         initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
 
-        assert.are.equal(11, db.schemaVersion)
+        assert.are.equal(12, db.schemaVersion)
         assert.are.equal("Scroll", db.minimap.mouseActions[1].trigger)
         assert.are.equal("Sound_SFXVolume", db.minimap.mouseActions[1].stringTarget)
         assert.are.equal(0.10, db.minimap.mouseActions[1].numStep)
@@ -91,7 +91,7 @@ describe("V10 to V11 Database Migration", function()
 
         initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
 
-        assert.are.equal(11, db.schemaVersion)
+        assert.are.equal(12, db.schemaVersion)
         assert.are.equal(1, #db.minimap.mouseActions)
         assert.are.equal("Scroll", db.minimap.mouseActions[1].trigger)
         assert.are.equal("Sound_MusicVolume", db.minimap.mouseActions[1].stringTarget)
@@ -106,7 +106,7 @@ describe("V10 to V11 Database Migration", function()
 
         initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
 
-        assert.are.equal(11, db.schemaVersion)
+        assert.are.equal(12, db.schemaVersion)
         assert.are.same({
             { trigger = "Scroll", effect = "SCROLL_VOLUME", stringTarget = "Sound_SFXVolume", numStep = 0.10 },
             { trigger = "Scroll" },
@@ -118,15 +118,38 @@ describe("V10 to V11 Database Migration", function()
         db.minimap = nil
 
         initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
-        assert.are.equal(11, db.schemaVersion)
+        assert.are.equal(12, db.schemaVersion)
         assert.is_table(db.minimap.mouseActions)
         assert.are.equal("Scroll", db.minimap.mouseActions[1].trigger)
 
         db.minimap.mouseActions[1].stringTarget = "Sound_AmbienceVolume"
         initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
 
-        assert.are.equal(11, db.schemaVersion)
+        assert.are.equal(12, db.schemaVersion)
         assert.are.equal("Scroll", db.minimap.mouseActions[1].trigger)
         assert.are.equal("Sound_AmbienceVolume", db.minimap.mouseActions[1].stringTarget)
+    end)
+
+    it("upgrades V11 with system default audio sync off", function()
+        local db = _G.VolumeSlidersMMDB
+        db.schemaVersion = 11
+
+        initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
+
+        assert.are.equal(12, db.schemaVersion)
+        assert.is_false(db.automation.followSystemDefaultAudio)
+    end)
+
+    it("preserves an existing system default audio sync choice on upgrade and reload", function()
+        local db = _G.VolumeSlidersMMDB
+        db.schemaVersion = 11
+        db.automation = { followSystemDefaultAudio = true }
+        local frame = { UnregisterEvent = function() end }
+
+        initFrameScript(frame, "PLAYER_LOGIN")
+        initFrameScript(frame, "PLAYER_LOGIN")
+
+        assert.are.equal(12, db.schemaVersion)
+        assert.is_true(db.automation.followSystemDefaultAudio)
     end)
 end)

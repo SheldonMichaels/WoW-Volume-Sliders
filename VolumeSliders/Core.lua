@@ -199,7 +199,7 @@ VS.DEFAULT_FOOTER_ORDER = {
     "showVoiceMode",
 }
 
--- Base defaults retain schemaVersion 9; Init.lua migrations stamp schema 11.
+-- Base defaults retain schemaVersion 9; Init.lua migrations stamp schema 12.
 -- See docs/DATA_SCHEMA.md for the current persisted schema.
 -------------------------------------------------------------------------------
 --- @class VolumeSlidersAutomation
@@ -210,6 +210,7 @@ VS.DEFAULT_FOOTER_ORDER = {
 --- @field enableTriggers boolean
 --- @field enableFishingVolume boolean
 --- @field enableLfgVolume boolean
+--- @field followSystemDefaultAudio boolean
 --- @field fishingPresetIndex integer|nil
 --- @field lfgPresetIndex integer|nil
 
@@ -327,6 +328,7 @@ VS.DEFAULT_DB = {
         enableFishingVolume = false,
         enableLfgVolume = false,
         enableDeviceVolumes = true,
+        followSystemDefaultAudio = false,
         fishingPresetIndex = 0,
         lfgPresetIndex = 0,
     },
@@ -587,16 +589,18 @@ end
 -- restored after a hardware output change (manual or engine-initiated).
 -- @param targetVolume number? Optional. The volume to restore (0.0-1.0).
 -- @param optionalDeviceName string? Optional. The name of the device being switched to.
-function VS:StartHardwareRecovery(targetVolume, optionalDeviceName)
+-- @param restorePresetState boolean? Reapply the current volume and mute stack after a default-device refresh.
+function VS:StartHardwareRecovery(targetVolume, optionalDeviceName, restorePresetState)
     local sess = self.session
     local db = VolumeSlidersMMDB
 
     -- [ENFORCEMENT LOOP PROTECTION]
     -- On some systems, SetCVar calls can trigger a SOUND_DEVICE_UPDATE event.
-    -- If we are already in the middle of a recovery ticker, we MUST NOT cancel
-    -- and restart it, otherwise we enter an infinite loop where the tick count
-    -- never reaches the end and the slider stays locked forever.
-    if sess.recoveryTicker then return end
+    -- Ignore re-entrant device events. A manual selection with a target volume can supersede recovery.
+    if sess.recoveryTicker then
+        if not targetVolume then return end
+        self:CancelHardwareRecovery()
+    end
 
     -- [RESILIENCE] Shared cleanup: tear down any pending safety nets before starting.
     if sess.recoverySafetyTimer then sess.recoverySafetyTimer:Cancel(); sess.recoverySafetyTimer = nil end
@@ -611,7 +615,7 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName)
 
     -- Determine target volume if not provided (handles external switches via Blizzard UI).
     local target = targetVolume
-    if not target then
+    if not target and not restorePresetState then
         local currentDevice = optionalDeviceName or GetCVar("Sound_OutputDriverName")
         if db.automation.enableDeviceVolumes and db.hardware.deviceVolumes[currentDevice] then
             target = db.hardware.deviceVolumes[currentDevice]
@@ -622,6 +626,13 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName)
 
     -- Persistent UI and CVar application tracker.
     local function Apply()
+        if restorePresetState then
+            if GetCVar("Sound_OutputDriverIndex") == "0" then
+                self.Presets:EvaluateAllPresets()
+            end
+            return
+        end
+
         sess.isSettingInternal = true
         SetCVar("Sound_MasterVolume", target)
 

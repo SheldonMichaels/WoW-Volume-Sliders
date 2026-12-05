@@ -43,6 +43,7 @@ local math_min = math.min
 
 -- Frame for listening to zone transitions.
 local presetFrame = CreateFrame("Frame")
+local defaultAudioRefreshPending = false
 
 -- Lookup table for O(1) matching: activeZones[lowerZoneName] = {presetIndex1, presetIndex2, ...}
 local activeZones = {}
@@ -400,6 +401,31 @@ local function OnPresetEvent()
     VS.Presets:EvaluateAllPresets()
 end
 
+local function CanRefreshDefaultAudio()
+    return VolumeSlidersMMDB.automation.followSystemDefaultAudio == true
+        and GetCVar("Sound_OutputDriverIndex") == "0"
+end
+
+local function RefreshDefaultAudio()
+    if not CanRefreshDefaultAudio() then
+        defaultAudioRefreshPending = false
+        return
+    end
+
+    -- Let a cinematic or an existing device recovery finish before restarting audio.
+    if (_G.CinematicFrame and _G.CinematicFrame:IsShown())
+        or (_G.MovieFrame and _G.MovieFrame:IsShown())
+        or VS.session.isHardwareColdBoot then
+        C_Timer.After(0.5, RefreshDefaultAudio)
+        return
+    end
+
+    -- Protect baseline volumes before the restart can emit CVar updates.
+    VS:StartHardwareRecovery(nil, nil, true)
+    Sound_GameSystem_RestartSoundSystem()
+    defaultAudioRefreshPending = false
+end
+
 presetFrame:SetScript("OnEvent", function(self, event, name, value)
     if event == "CVAR_UPDATE" then
         if name == "Sound_OutputDriverName" then
@@ -416,6 +442,12 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
         if currentDriver ~= VS.session.lastOutputDriver then
             VS.session.lastOutputDriver = currentDriver
             VS:StartHardwareRecovery()
+        end
+    elseif event == "VOICE_CHAT_OUTPUT_DEVICES_UPDATED" then
+        -- This notification can arrive in bursts and does not identify the new default.
+        if not defaultAudioRefreshPending and CanRefreshDefaultAudio() then
+            defaultAudioRefreshPending = true
+            C_Timer.After(0.5, RefreshDefaultAudio)
         end
     else
         OnPresetEvent()
@@ -553,15 +585,8 @@ function VS.Presets:RefreshEventState()
     if not anyActiveStates and (not db.automation.enableTriggers or not hasZonePresets) then
         -- Complete shutdown of zone events
         presetFrame:UnregisterAllEvents()
-
-        -- Evaluate one last time to restore volumes if necessary
-        OnPresetEvent()
-
-        return
-    end
-
-    -- If zone triggers are enabled, build map for presets with zones
-    if db.automation.enableTriggers then
+    elseif db.automation.enableTriggers then
+        -- If zone triggers are enabled, build map for presets with zones.
         for i, preset in ipairs(db.automation.presets) do
             if preset.zones and type(preset.zones) == "table" and #preset.zones > 0 then
                 for _, z in ipairs(preset.zones) do
@@ -590,6 +615,14 @@ function VS.Presets:RefreshEventState()
         -- We ALWAYS keep CVAR_UPDATE if we want baseline sync from Blizzard UI
         presetFrame:RegisterEvent("CVAR_UPDATE")
         presetFrame:RegisterEvent("SOUND_DEVICE_UPDATE")
+    end
+
+    if db.automation.followSystemDefaultAudio then
+        -- Keep device refresh and CVar tracking active even without zone triggers or presets.
+        presetFrame:RegisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
+        presetFrame:RegisterEvent("CVAR_UPDATE")
+    else
+        presetFrame:UnregisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
     end
 
     -- Evaluate immediately
