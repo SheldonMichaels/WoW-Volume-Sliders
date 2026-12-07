@@ -2,7 +2,7 @@
 
 Quick-access vertical volume sliders for every WoW sound channel, right from your minimap.
 
-![WoW Retail](https://img.shields.io/badge/WoW%20Retail-12.1.5-blue)
+![WoW Retail](https://img.shields.io/badge/WoW%20Retail-12.1.7-blue)
 ![WoW Forever](https://img.shields.io/badge/WoW%20Forever-1.60.1-blue)
 ![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey)
 
