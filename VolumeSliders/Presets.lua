@@ -42,9 +42,15 @@ local math_min = math.min
 -------------------------------------------------------------------------------
 
 -- Frame for listening to zone transitions.
+local DEFAULT_AUDIO_DEBOUNCE = 0.5
+local DEFAULT_AUDIO_COOLDOWN = 3.0
+
 local presetFrame = CreateFrame("Frame")
 local defaultAudioRefreshPending = false
+local pendingTriggeredByIDChange = false
 local lastDefaultDeviceID = nil
+local lastDriverSignature = nil
+local suppressDefaultRefreshUntil = -1
 local defaultAudioGeneration = 0
 
 local MANAGED_CVARS = {}
@@ -442,17 +448,34 @@ local function GetSystemDefaultOutputDeviceID()
     return nil
 end
 
+--- Builds a snapshot string of WoW's output driver list to detect added/removed audio devices.
+local function GetOutputDriverSignature()
+    if not Sound_GameSystem_GetNumOutputDrivers or not Sound_GameSystem_GetOutputDriverNameByIndex then
+        return nil
+    end
+
+    local count = Sound_GameSystem_GetNumOutputDrivers() or 0
+    local names = {}
+    for i = 0, count - 1 do
+        names[#names + 1] = tostring(Sound_GameSystem_GetOutputDriverNameByIndex(i) or "")
+    end
+    return table.concat(names, "\n")
+end
+
 local function RefreshDefaultAudio(generation)
     if generation ~= defaultAudioGeneration then return end
 
     if not CanRefreshDefaultAudio() then
         defaultAudioRefreshPending = false
+        pendingTriggeredByIDChange = false
         return
     end
 
     local currentDefaultID = GetSystemDefaultOutputDeviceID()
-    if not currentDefaultID or currentDefaultID == lastDefaultDeviceID then
+    -- Skip only when an A -> B device-ID change reverted back to A before restarting.
+    if pendingTriggeredByIDChange and currentDefaultID and lastDefaultDeviceID and currentDefaultID == lastDefaultDeviceID then
         defaultAudioRefreshPending = false
+        pendingTriggeredByIDChange = false
         return
     end
 
@@ -460,18 +483,38 @@ local function RefreshDefaultAudio(generation)
     if (_G.CinematicFrame and _G.CinematicFrame:IsShown())
         or (_G.MovieFrame and _G.MovieFrame:IsShown())
         or VS.session.isHardwareColdBoot then
-        C_Timer.After(0.5, function() RefreshDefaultAudio(generation) end)
+        C_Timer.After(DEFAULT_AUDIO_DEBOUNCE, function() RefreshDefaultAudio(generation) end)
         return
     end
 
-    -- Record the target default ID before restarting so synchronous or delayed
-    -- VOICE_CHAT_OUTPUT_DEVICES_UPDATED echoes for the same device do not re-trigger.
-    lastDefaultDeviceID = currentDefaultID
+    -- Record state and start the cooldown before restarting so synchronous or delayed
+    -- echoes from Sound_GameSystem_RestartSoundSystem() do not re-trigger a loop.
+    if currentDefaultID then
+        lastDefaultDeviceID = currentDefaultID
+    end
+    lastDriverSignature = GetOutputDriverSignature()
+    suppressDefaultRefreshUntil = GetTime() + DEFAULT_AUDIO_COOLDOWN
     defaultAudioRefreshPending = false
+    pendingTriggeredByIDChange = false
 
     -- Protect baseline volumes before the restart can emit CVar updates.
     VS:StartHardwareRecovery(nil, nil, true)
     Sound_GameSystem_RestartSoundSystem()
+end
+
+local function ScheduleDefaultAudioRefresh(triggeredByIDChange)
+    if not CanRefreshDefaultAudio() then
+        return
+    end
+    if triggeredByIDChange then
+        pendingTriggeredByIDChange = true
+    end
+    if defaultAudioRefreshPending then
+        return
+    end
+    local generation = defaultAudioGeneration
+    defaultAudioRefreshPending = true
+    C_Timer.After(DEFAULT_AUDIO_DEBOUNCE, function() RefreshDefaultAudio(generation) end)
 end
 
 presetFrame:SetScript("OnEvent", function(self, event, name, value)
@@ -484,33 +527,38 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
         end
     elseif event == "SOUND_DEVICE_UPDATE" then
         -- [RESILIENCE] Hardware switch/unplug detected from game engine.
-        -- Only trigger recovery if the output driver has actually changed to avoid
+        -- Only trigger volume recovery if the output driver has actually changed to avoid
         -- self-triggering loops on systems where SetCVar fires this event.
         local currentDriver = GetCVar("Sound_OutputDriverName")
+        local currentSignature = GetOutputDriverSignature()
+        local signatureChanged = currentSignature ~= nil and lastDriverSignature ~= nil and currentSignature ~= lastDriverSignature
+        lastDriverSignature = currentSignature or lastDriverSignature
+
         if currentDriver ~= VS.session.lastOutputDriver then
             VS.session.lastOutputDriver = currentDriver
             VS:StartHardwareRecovery()
+        elseif CanRefreshDefaultAudio() then
+            local now = GetTime()
+            local recentUserWrite = VS.session.lastAudioCvarWriteAt and (now - VS.session.lastAudioCvarWriteAt) < 0.5
+            -- Ignore echoes from our own restart/recovery or from SetCVar on systems where SetCVar
+            -- emits SOUND_DEVICE_UPDATE, unless the driver list itself changed outside cooldown.
+            if now >= suppressDefaultRefreshUntil
+                and (signatureChanged or (not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot and not recentUserWrite)) then
+                ScheduleDefaultAudioRefresh(false)
+            end
         end
-    elseif event == "VOICE_CHAT_OUTPUT_DEVICES_UPDATED" then
+    elseif event == "VOICE_CHAT_OUTPUT_DEVICES_UPDATED" or event == "VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED" then
         local currentDefaultID = GetSystemDefaultOutputDeviceID()
-        if not currentDefaultID then
-            return
-        end
-        if not lastDefaultDeviceID then
-            lastDefaultDeviceID = currentDefaultID
-            return
-        end
         if not CanRefreshDefaultAudio() then
-            if not defaultAudioRefreshPending then
+            if currentDefaultID and not defaultAudioRefreshPending then
                 lastDefaultDeviceID = currentDefaultID
             end
             return
         end
-        -- This notification can arrive in bursts; debounce and recheck before restarting.
-        if currentDefaultID ~= lastDefaultDeviceID and not defaultAudioRefreshPending then
-            local generation = defaultAudioGeneration
-            defaultAudioRefreshPending = true
-            C_Timer.After(0.5, function() RefreshDefaultAudio(generation) end)
+
+        local idChanged = currentDefaultID ~= nil and lastDefaultDeviceID ~= nil and currentDefaultID ~= lastDefaultDeviceID
+        if idChanged or GetTime() >= suppressDefaultRefreshUntil then
+            ScheduleDefaultAudioRefresh(idChanged)
         end
     else
         OnPresetEvent()
@@ -682,17 +730,28 @@ function VS.Presets:RefreshEventState()
 
     if db.automation.followSystemDefaultAudio then
         -- Keep device refresh, CVar tracking, and device recovery active even without zone triggers or presets.
+        if VS.session.lastOutputDriver == nil then
+            VS.session.lastOutputDriver = GetCVar("Sound_OutputDriverName")
+        end
         if not lastDefaultDeviceID then
             lastDefaultDeviceID = GetSystemDefaultOutputDeviceID()
         end
+        if not lastDriverSignature then
+            lastDriverSignature = GetOutputDriverSignature()
+        end
         presetFrame:RegisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
+        presetFrame:RegisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
         presetFrame:RegisterEvent("CVAR_UPDATE")
         presetFrame:RegisterEvent("SOUND_DEVICE_UPDATE")
     else
         defaultAudioGeneration = defaultAudioGeneration + 1
         defaultAudioRefreshPending = false
+        pendingTriggeredByIDChange = false
         lastDefaultDeviceID = nil
+        lastDriverSignature = nil
+        suppressDefaultRefreshUntil = -1
         presetFrame:UnregisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
+        presetFrame:UnregisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
     end
 
     -- Evaluate immediately

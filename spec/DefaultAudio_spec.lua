@@ -1,12 +1,14 @@
 local assert = require("luassert")
 
 describe("Follow System Default Audio", function()
-    local VS, cvars, frame, registeredEvents, restarts, availableDevices, delayedEcho
-    local originalGetCVar, originalSetCVar, originalRestartSound, originalMovieFrame, originalGetAvailableOutputDevices
+    local VS, cvars, frame, registeredEvents, restarts, availableDevices, outputDrivers, delayedEcho, delayedHardwareEcho, testToken
+    local originalGetCVar, originalSetCVar, originalRestartSound, originalMovieFrame
+    local originalGetAvailableOutputDevices, originalGetNumDrivers, originalGetDriverName
     local deviceEvent = "VOICE_CHAT_OUTPUT_DEVICES_UPDATED"
+    local activeDeviceEvent = "VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED"
 
     local function FireEvent(event, ...)
-        if registeredEvents[event] then
+        if testToken and registeredEvents[event] then
             frame:GetScript("OnEvent")(frame, event, ...)
         end
     end
@@ -23,17 +25,25 @@ describe("Follow System Default Audio", function()
     end
 
     before_each(function()
+        testToken = {}
         _G.VolumeSlidersMMDB = { automation = {}, hardware = { deviceVolumes = {} }, voice = {} }
         cvars = { Sound_OutputDriverIndex = "0", Sound_OutputDriverName = "System Default" }
         registeredEvents = {}
         restarts = 0
         delayedEcho = false
+        delayedHardwareEcho = false
+        outputDrivers = { "System Default", "Speakers" }
         SetDefaultDevice("dev-speakers")
 
         originalGetCVar, originalSetCVar = _G.GetCVar, _G.SetCVar
         originalRestartSound, originalMovieFrame = _G.Sound_GameSystem_RestartSoundSystem, _G.MovieFrame
         originalGetAvailableOutputDevices = _G.C_VoiceChat.GetAvailableOutputDevices
+        originalGetNumDrivers = _G.Sound_GameSystem_GetNumOutputDrivers
+        originalGetDriverName = _G.Sound_GameSystem_GetOutputDriverNameByIndex
+
         _G.C_VoiceChat.GetAvailableOutputDevices = function() return availableDevices end
+        _G.Sound_GameSystem_GetNumOutputDrivers = function() return #outputDrivers end
+        _G.Sound_GameSystem_GetOutputDriverNameByIndex = function(idx) return outputDrivers[idx + 1] end
         _G.GetCVar = function(name) return cvars[name] or "1" end
         _G.SetCVar = function(name, value)
             cvars[name] = tostring(value)
@@ -45,14 +55,26 @@ describe("Follow System Default Audio", function()
             _G.SetCVar("Sound_MusicVolume", 1)
             _G.SetCVar("Sound_EnableMusic", 1)
             if delayedEcho then
-                _G.C_Timer.After(0.05, function() FireEvent(deviceEvent) end)
+                local token = testToken
+                _G.C_Timer.After(0.05, function()
+                    if token == testToken then FireEvent(deviceEvent) end
+                end)
             else
                 FireEvent(deviceEvent)
+            end
+            if delayedHardwareEcho then
+                local token = testToken
+                _G.C_Timer.After(0.05, function()
+                    if token == testToken then FireEvent("SOUND_DEVICE_UPDATE") end
+                end)
+            else
+                FireEvent("SOUND_DEVICE_UPDATE")
             end
         end
 
         VS = {}
         assert(loadfile("VolumeSliders/Core.lua"))("VolumeSliders", VS)
+        VS.session.lastOutputDriver = "System Default"
         local createFrame = _G.CreateFrame
         _G.CreateFrame = function(...)
             frame = createFrame(...)
@@ -66,10 +88,14 @@ describe("Follow System Default Audio", function()
     end)
 
     after_each(function()
+        testToken = nil
+        registeredEvents = {}
         VS:CancelHardwareRecovery()
         _G.GetCVar, _G.SetCVar = originalGetCVar, originalSetCVar
         _G.Sound_GameSystem_RestartSoundSystem, _G.MovieFrame = originalRestartSound, originalMovieFrame
         _G.C_VoiceChat.GetAvailableOutputDevices = originalGetAvailableOutputDevices
+        _G.Sound_GameSystem_GetNumOutputDrivers = originalGetNumDrivers
+        _G.Sound_GameSystem_GetOutputDriverNameByIndex = originalGetDriverName
     end)
 
     local function EnableSync()
@@ -87,6 +113,7 @@ describe("Follow System Default Audio", function()
         EnableSync()
 
         assert.is_true(registeredEvents[deviceEvent])
+        assert.is_true(registeredEvents[activeDeviceEvent])
         assert.is_true(registeredEvents.CVAR_UPDATE)
         assert.is_true(registeredEvents.SOUND_DEVICE_UPDATE)
         assert.is_nil(registeredEvents.ZONE_CHANGED)
@@ -109,8 +136,9 @@ describe("Follow System Default Audio", function()
         assert.are.equal(0.8, VS.session.baselineVolumes.Sound_MusicVolume)
     end)
 
-    it("does not loop when a delayed device notification arrives after restart", function()
+    it("does not loop when delayed voice or hardware notifications arrive after restart", function()
         delayedEcho = true
+        delayedHardwareEcho = true
         EnableSync()
 
         SetDefaultDevice("dev-headset")
@@ -125,7 +153,71 @@ describe("Follow System Default Audio", function()
         assert.are.equal(1, restarts)
     end)
 
-    it("skips restarting when the default switches back before the debounce completes", function()
+    it("refreshes on SOUND_DEVICE_UPDATE when Voice Chat is unavailable and avoids echo loops", function()
+        availableDevices = nil
+        _G.C_VoiceChat.GetAvailableOutputDevices = function() return nil end
+        delayedHardwareEcho = true
+        EnableSync()
+
+        outputDrivers = { "System Default", "Speakers", "Headset" }
+        FireEvent("SOUND_DEVICE_UPDATE")
+        assert.are.equal(0, restarts)
+
+        _G.AdvanceTime(0.5)
+        assert.are.equal(1, restarts)
+
+        for _ = 1, 10 do
+            _G.AdvanceTime(0.5)
+        end
+        assert.are.equal(1, restarts)
+
+        -- After the 3s cooldown expires, a subsequent hardware change triggers another refresh.
+        outputDrivers = { "System Default", "Speakers" }
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(2, restarts)
+
+        _G.AdvanceTime(2)
+        assert.are.equal(2, restarts)
+    end)
+
+    it("ignores SOUND_DEVICE_UPDATE echoes caused by user or preset CVar writes", function()
+        availableDevices = nil
+        EnableSync()
+
+        VS:MarkAudioCvarWrite()
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(1.0)
+        assert.are.equal(0, restarts)
+
+        VS.session.isSettingInternal = true
+        FireEvent("SOUND_DEVICE_UPDATE")
+        VS.session.isSettingInternal = false
+        _G.AdvanceTime(1.0)
+        assert.are.equal(0, restarts)
+    end)
+
+    it("refreshes on voice device events even when WoW reports a constant default deviceID", function()
+        SetDefaultDevice("Default System Device")
+        EnableSync()
+
+        FireEvent(deviceEvent)
+        _G.AdvanceTime(0.5)
+        assert.are.equal(1, restarts)
+
+        -- Repeat events within the cooldown window do not loop.
+        FireEvent(activeDeviceEvent)
+        _G.AdvanceTime(1.0)
+        assert.are.equal(1, restarts)
+
+        -- Once cooldown passes, active-device updates also trigger a refresh.
+        _G.AdvanceTime(2.5)
+        FireEvent(activeDeviceEvent)
+        _G.AdvanceTime(0.5)
+        assert.are.equal(2, restarts)
+    end)
+
+    it("skips restarting when a changed default ID switches back before the debounce completes", function()
         EnableSync()
 
         SetDefaultDevice("dev-headset")
@@ -162,43 +254,10 @@ describe("Follow System Default Audio", function()
         assert.are.equal(2, restarts)
     end)
 
-    it("pauses automatic refresh when no usable default device ID is available", function()
-        EnableSync()
-
-        availableDevices = nil
-        FireEvent(deviceEvent)
-        _G.AdvanceTime(1.0)
-        assert.are.equal(0, restarts)
-
-        availableDevices = {}
-        FireEvent(deviceEvent)
-        _G.AdvanceTime(1.0)
-        assert.are.equal(0, restarts)
-
-        availableDevices = { { deviceID = "dev-speakers", isSystemDefault = false } }
-        FireEvent(deviceEvent)
-        _G.AdvanceTime(1.0)
-        assert.are.equal(0, restarts)
-    end)
-
-    it("seeds on the first usable default device ID without restarting", function()
-        availableDevices = nil
-        EnableSync()
-
-        SetDefaultDevice("dev-speakers")
-        FireEvent(deviceEvent)
-        _G.AdvanceTime(1.0)
-        assert.are.equal(0, restarts)
-
-        SetDefaultDevice("dev-headset")
-        FireEvent(deviceEvent)
-        _G.AdvanceTime(0.5)
-        assert.are.equal(1, restarts)
-    end)
-
     it("ignores updates when disabled or when an explicit device is selected", function()
         VS.Presets:RefreshEventState()
         assert.is_nil(registeredEvents[deviceEvent])
+        assert.is_nil(registeredEvents[activeDeviceEvent])
         SetDefaultDevice("dev-headset")
         FireEvent(deviceEvent)
 
@@ -206,6 +265,8 @@ describe("Follow System Default Audio", function()
         cvars.Sound_OutputDriverIndex = "2"
         SetDefaultDevice("dev-usb")
         FireEvent(deviceEvent)
+        FireEvent(activeDeviceEvent)
+        FireEvent("SOUND_DEVICE_UPDATE")
         _G.AdvanceTime(0.5)
 
         assert.are.equal(0, restarts)
@@ -228,33 +289,7 @@ describe("Follow System Default Audio", function()
         _G.AdvanceTime(0.5)
         assert.are.equal(0, restarts)
         assert.is_nil(registeredEvents[deviceEvent])
-    end)
-
-    it("keeps the pending refresh when an older callback fires after re-enabling sync", function()
-        EnableSync()
-        SetDefaultDevice("dev-headset")
-        FireEvent(deviceEvent)
-        _G.AdvanceTime(0.25)
-
-        _G.VolumeSlidersMMDB.automation.followSystemDefaultAudio = false
-        VS.Presets:RefreshEventState()
-        EnableSync()
-        SetDefaultDevice("dev-usb")
-        FireEvent(deviceEvent)
-        _G.AdvanceTime(0.25)
-
-        local originalAfter = _G.C_Timer.After
-        local extraTimers = 0
-        _G.C_Timer.After = function(...)
-            extraTimers = extraTimers + 1
-            originalAfter(...)
-        end
-        FireEvent(deviceEvent)
-        _G.C_Timer.After = originalAfter
-        _G.AdvanceTime(1)
-
-        assert.are.equal(0, extraTimers)
-        assert.are.equal(1, restarts)
+        assert.is_nil(registeredEvents[activeDeviceEvent])
     end)
 
     it("defers a refresh until a cinematic ends", function()

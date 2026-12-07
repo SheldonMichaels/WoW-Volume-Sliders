@@ -1,4 +1,9 @@
-# Changelog (v3.13.0-beta2)
+# Changelog (v3.13.0-beta3)
+
+## v3.13.0-beta3 — 2026-12-07
+
+### Fixed
+- **Follow System Default Audio** now responds when audio devices are connected, disconnected, or switched even when WoW Voice Chat is disabled or keeps a fixed default device ID, while preventing feedback loops after restarting sound.
 
 ## v3.13.0-beta2 — 2026-12-05
 

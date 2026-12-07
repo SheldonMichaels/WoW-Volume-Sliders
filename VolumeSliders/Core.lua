@@ -89,6 +89,8 @@ VS.session = {
     isHardwareColdBoot = false,
     -- Distinguishes background System Default preset-restoration recovery from explicit device recovery.
     isRestorePresetRecovery = false,
+    -- Timestamp of the last user-initiated audio CVar write (guards against SetCVar->SOUND_DEVICE_UPDATE echoes).
+    lastAudioCvarWriteAt = nil,
 
     -- PERFORMANCE CACHE:
     -- Tracks changes to the set of active presets to avoid redundant string work.
@@ -482,6 +484,7 @@ function VS:AdjustVolume(delta, customStep, cvar)
 
     -- Safety: Clamp to the valid [0, 1] range and persist to global WoW CVars.
     current = math_max(0, math_min(1, current))
+    self:MarkAudioCvarWrite()
     SetCVar(targetCVar, current)
 
     -- Broker Sync: Update the DataBroker text ONLY if we adjusted the Master Volume.
@@ -502,6 +505,14 @@ function VS:AdjustVolume(delta, customStep, cvar)
     -- Sample Sound: Play a test chime if enabled.
     if self.PlaySampleSound then
         self:PlaySampleSound(targetCVar, current, true)
+    end
+end
+
+--- Records the timestamp of a user-initiated audio CVar change so hardware listeners
+--- can distinguish manual volume/mute edits from real device switches.
+function VS:MarkAudioCvarWrite()
+    if self.session then
+        self.session.lastAudioCvarWriteAt = GetTime()
     end
 end
 
@@ -684,6 +695,7 @@ end
 -- Also updates the minimap icon texture and the Master slider's mute checkbox.
 function VS:VolumeSliders_ToggleMute()
     local soundEnabled = GetCVar("Sound_EnableAllSound")
+    VS:MarkAudioCvarWrite()
     if soundEnabled == "1" then
         SetCVar("Sound_EnableAllSound", 0)
         VS:SyncBaseline("Sound_EnableAllSound", "0")

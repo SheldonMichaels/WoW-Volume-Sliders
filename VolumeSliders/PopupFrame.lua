@@ -591,6 +591,7 @@ function VS:CreateOptionsFrame()
     -- "Sound at Character" checkbox â€” toggles whether the listener position
     -- is at the player's character or at the camera.
     VS.characterCheckbox = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckChar", "Sound at Character", function(checked)
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         if checked then
             SetCVar("Sound_ListenerAtCharacter", 1)
         else
@@ -604,6 +605,7 @@ function VS:CreateOptionsFrame()
     AddTooltip(VS.characterCheckbox, "Toggle whether 3D sound is positioned at your character or at the camera.")
 
     VS.backgroundCheckbox = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckBG", "Sound in Background", function(checked)
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         if checked then
             SetCVar("Sound_EnableSoundWhenGameIsInBG", 1)
         else
@@ -617,6 +619,7 @@ function VS:CreateOptionsFrame()
     AddTooltip(VS.backgroundCheckbox, "Continue playing audio even when the game is minimized or not the active window.")
 
     VS.emoteSoundsCheckbox = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckEmote", "Emote Sounds", function(checked)
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         if checked then
             SetCVar("Sound_EnableEmoteSounds", 1)
         else

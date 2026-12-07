@@ -331,6 +331,7 @@ function VS:CreateVerticalSlider(parent, name, label, cvar, muteCvar, minVal, ma
         -- Round to two decimal places to avoid floating-point noise in CVars.
         local val = math_floor(invertedValue * 100 + 0.5) / 100
 
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         SetCVar(cvar, val)
         self.valueText:SetText(VS:FormatVolumeValue(val))
 
@@ -376,6 +377,7 @@ function VS:CreateVerticalSlider(parent, name, label, cvar, muteCvar, minVal, ma
         if VS.CancelHardwareRecovery then VS:CancelHardwareRecovery() end
 
         local isMuted = self:GetChecked()
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         if isMuted then
             SetCVar(muteCvar, 0) -- Disable (mute) the sound channel
             VS:SyncBaseline(muteCvar, "0")
