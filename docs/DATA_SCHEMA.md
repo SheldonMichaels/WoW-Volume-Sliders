@@ -225,9 +225,9 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
         }
       }
     ], // Default: [] (Sunwell Silencer injected if empty on login)
-    // Tracks manually toggled presets and their exact activation timestamp.
+    // Tracks manually toggled presets in activation order.
     "activeManualPresets": {
-      "[presetIndex]": "number" // Default: {} (GetTime() timestamp when toggled ON)
+      "[presetIndex]": "number" // Based on GetTime(), advanced past active entries when uptime repeats or resets.
     }
   },
 

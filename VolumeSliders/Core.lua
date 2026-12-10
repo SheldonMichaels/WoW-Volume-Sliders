@@ -79,7 +79,7 @@ VS.session = {
     baselineMutes = {},
     -- manualOverrides[channel] = true (preset should ignore this channel)
     manualOverrides = {},
-    -- manualActivationTimes[presetIndex] = GetTime() timestamp
+    -- manualActivationTimes[presetIndex] orders toggles across frames and logins.
     manualActivationTimes = {},
     -- registry[type][id] = preset object (flattened during evaluation)
     activeRegistry = {},

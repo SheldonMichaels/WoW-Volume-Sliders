@@ -116,6 +116,23 @@ describe("Preset shifting integration", function()
         _G.GetRealZoneText, _G.GetSubZoneText, _G.GetMinimapZoneText = previousRealZone, previousSubZone, previousMinimapZone
     end)
 
+    it("lets a new manual toggle win when a restored timestamp exceeds current uptime", function()
+        automation.activeManualPresets = { [2] = GetTime() + 100000 }
+        local fresh = restoreAtLogin()
+        assert.is_true(fresh.Presets:TogglePreset(automation.presets[1], 1))
+        assert.equal(0.40, tonumber(GetCVar(master)))
+        restoreAtLogin()
+        assert.equal(0.40, tonumber(GetCVar(master)))
+    end)
+
+    it("keeps a restored string-keyed manual preset off after another login", function()
+        automation.activeManualPresets = { ["2"] = 10 }
+        local fresh = restoreAtLogin()
+        assert.is_false(fresh.Presets:TogglePreset(automation.presets[2], 2))
+        fresh = restoreAtLogin()
+        assert.is_nil(fresh.session.activeRegistry.manual[2])
+    end)
+
     it("keeps both manual toggles and their order after an in-place save and login", function()
         local t1, t2 = activatePreset(1), activatePreset(2)
         selectPreset(2)

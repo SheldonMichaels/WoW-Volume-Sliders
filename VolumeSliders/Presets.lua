@@ -42,6 +42,9 @@ local math_min = math.min
 -- Frame for listening to zone transitions and audio changes.
 local DEFAULT_AUDIO_DEBOUNCE = 0.5
 local DEFAULT_AUDIO_COOLDOWN = 3.0
+-- An ID change can revert before debounce. Confirmed hardware changes and
+-- explicit requests must still run when the voice device list disappears.
+local refreshPriority = { event = 1, id = 2, hardware = 3, manual = 4 }
 
 local presetFrame = CreateFrame("Frame")
 local monitorAudioDevices = false
@@ -314,7 +317,12 @@ function VS.Presets:TogglePreset(preset, presetIndex)
         self:RegisterActivePreset("manual", presetIndex, nil)
         sess.manualActivationTimes[presetIndex] = nil
         if db.automation.activeManualPresets then
-            db.automation.activeManualPresets[presetIndex] = nil
+            -- Login accepts legacy string indices as well as numeric indices.
+            for savedIndex in pairs(db.automation.activeManualPresets) do
+                if tonumber(savedIndex) == presetIndex then
+                    db.automation.activeManualPresets[savedIndex] = nil
+                end
+            end
         end
         return false
     else
@@ -341,10 +349,14 @@ function VS.Presets:TogglePreset(preset, presetIndex)
             end
         end
 
-        local now = GetTime()
-        sess.manualActivationTimes[presetIndex] = now
+        -- GetTime can be lower after a reboot or identical for two clicks in one frame.
+        local activationTime = GetTime()
+        for _, activeTime in pairs(sess.manualActivationTimes) do
+            activationTime = math_max(activationTime, activeTime + 0.001)
+        end
+        sess.manualActivationTimes[presetIndex] = activationTime
         db.automation.activeManualPresets = db.automation.activeManualPresets or {}
-        db.automation.activeManualPresets[presetIndex] = now
+        db.automation.activeManualPresets[presetIndex] = activationTime
 
         self:RegisterActivePreset("manual", presetIndex, preset)
         return true
@@ -492,9 +504,7 @@ local function RefreshDefaultAudio(generation)
 
     -- Record state and start the cooldown before restarting so synchronous or delayed
     -- echoes from Sound_GameSystem_RestartSoundSystem() do not re-trigger a loop.
-    if currentDefaultID then
-        lastDefaultDeviceID = currentDefaultID
-    end
+    lastDefaultDeviceID = currentDefaultID
     lastDriverSignature = GetOutputDriverSignature()
     suppressDefaultRefreshUntil = GetTime() + DEFAULT_AUDIO_COOLDOWN
     pendingRefreshReason = nil
@@ -509,8 +519,7 @@ local function ScheduleDefaultAudioRefresh(reason)
         return
     end
     if pendingRefreshReason then
-        -- A manual request still applies if a reported device ID later reverts.
-        if reason == "manual" or (reason == "id" and pendingRefreshReason == "event") then
+        if refreshPriority[reason] > refreshPriority[pendingRefreshReason] then
             pendingRefreshReason = reason
         end
         return
@@ -521,14 +530,15 @@ local function ScheduleDefaultAudioRefresh(reason)
 end
 
 --- Detects a changed default device ID even when no device event accompanies it.
--- The first usable reading establishes a baseline, including after voice becomes available.
+-- Keep the last usable reading across gaps until a restart or explicit device selection.
 local function CheckDefaultDeviceID()
     if not CanRefreshDefaultAudio() then
         lastDefaultDeviceID = nil
         return
     end
     local deviceID = GetSystemDefaultOutputDeviceID()
-    if deviceID and lastDefaultDeviceID and deviceID ~= lastDefaultDeviceID then
+    if not deviceID then return end
+    if lastDefaultDeviceID and deviceID ~= lastDefaultDeviceID then
         ScheduleDefaultAudioRefresh("id")
     else
         lastDefaultDeviceID = deviceID
@@ -557,7 +567,7 @@ local function RecheckDriversAfterCooldown(previousSignature, now)
         if not CanRefreshDefaultAudio() then return end
         local signature = GetOutputDriverSignature()
         if signature and signature ~= previousSignature then
-            ScheduleDefaultAudioRefresh("event")
+            ScheduleDefaultAudioRefresh("hardware")
         end
     end)
 end
@@ -596,7 +606,7 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
             if now < suppressDefaultRefreshUntil then
                 if signatureChanged then RecheckDriversAfterCooldown(previousSignature, now) end
             elseif signatureChanged or (not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot and not recentUserWrite) then
-                ScheduleDefaultAudioRefresh("event")
+                ScheduleDefaultAudioRefresh(signatureChanged and "hardware" or "event")
             end
         end
     elseif event == "VOICE_CHAT_OUTPUT_DEVICES_UPDATED" or event == "VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED" then

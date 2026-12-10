@@ -130,6 +130,41 @@ describe("Follow System Default Audio", function()
         assert.equal(0, restarts)
     end)
 
+    it("recognizes a silent switch across a temporary gap in voice device readings", function()
+        EnableSync()
+        availableDevices = nil
+        _G.AdvanceTime(3)
+        SetDefaultDevice("dev-headset")
+        _G.AdvanceTime(3)
+        _G.AdvanceTime(0.5)
+        assert.equal(1, restarts)
+        availableDevices = nil
+        _G.AdvanceTime(3)
+        SetDefaultDevice("dev-headset")
+        _G.AdvanceTime(3)
+        _G.AdvanceTime(0.5)
+        assert.equal(1, restarts)
+    end)
+
+    for _, hardwareFirst in ipairs({true, false}) do
+        it("keeps a changed driver list when voice loses its ID, hardware first = " .. tostring(hardwareFirst), function()
+            EnableSync()
+            SetDefaultDevice("dev-headset")
+            outputDrivers[3] = "Headset"
+            if hardwareFirst then FireEvent("SOUND_DEVICE_UPDATE") end
+            FireEvent(deviceEvent)
+            if not hardwareFirst then FireEvent("SOUND_DEVICE_UPDATE") end
+            availableDevices = nil
+            _G.AdvanceTime(0.5)
+            assert.equal(1, restarts)
+            -- Audio already restarted on the new hardware while voice was unavailable.
+            SetDefaultDevice("dev-headset")
+            _G.AdvanceTime(4)
+            _G.AdvanceTime(0.5)
+            assert.equal(1, restarts)
+        end)
+    end
+
     it("coalesces manual requests without a device event or voice information", function()
         availableDevices = nil
         EnableSync()
