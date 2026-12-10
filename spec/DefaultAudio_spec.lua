@@ -88,6 +88,8 @@ describe("Follow System Default Audio", function()
     end)
 
     after_each(function()
+        _G.VolumeSlidersMMDB.automation.followSystemDefaultAudio = false
+        VS.Presets:RefreshEventState()
         testToken = nil
         registeredEvents = {}
         VS:CancelHardwareRecovery()
@@ -102,6 +104,69 @@ describe("Follow System Default Audio", function()
         _G.VolumeSlidersMMDB.automation.followSystemDefaultAudio = true
         VS.Presets:RefreshEventState()
     end
+
+    it("picks up a stable new default ID without a device event and restarts once", function()
+        EnableSync()
+        SetDefaultDevice("dev-headset")
+        _G.AdvanceTime(3)
+        _G.AdvanceTime(0.5)
+        assert.equal(1, restarts)
+        _G.AdvanceTime(9)
+        _G.AdvanceTime(0.5)
+        assert.equal(1, restarts)
+    end)
+
+    it("does not restart on missing, newly available, or disappearing device information", function()
+        availableDevices = nil
+        EnableSync()
+        _G.AdvanceTime(3)
+        SetDefaultDevice("dev-speakers")
+        _G.AdvanceTime(3)
+        _G.AdvanceTime(0.5)
+        SetDefaultDevice("dev-headset")
+        _G.AdvanceTime(3)
+        availableDevices = nil
+        _G.AdvanceTime(0.5)
+        assert.equal(0, restarts)
+    end)
+
+    it("coalesces manual requests without a device event or voice information", function()
+        availableDevices = nil
+        EnableSync()
+        VS.session.baselineVolumes.Sound_MasterVolume = 0.4
+        VS.Presets:RequestDefaultAudioRefresh()
+        VS.Presets:RequestDefaultAudioRefresh()
+        _G.AdvanceTime(0.5)
+        _G.AdvanceTime(3)
+        assert.equal(1, restarts)
+        assert.equal(0.4, tonumber(cvars.Sound_MasterVolume))
+    end)
+
+    it("honors a manual request when an overlapping device ID change reverts", function()
+        EnableSync()
+        SetDefaultDevice("dev-headset")
+        FireEvent(deviceEvent)
+        VS.Presets:RequestDefaultAudioRefresh()
+        SetDefaultDevice("dev-speakers")
+        _G.AdvanceTime(0.5)
+        assert.equal(1, restarts)
+    end)
+
+    it("keeps explicitly selected outputs and cancels the poll when disabled", function()
+        EnableSync()
+        cvars.Sound_OutputDriverIndex = "2"
+        SetDefaultDevice("dev-headset")
+        VS.Presets:RequestDefaultAudioRefresh()
+        _G.AdvanceTime(3)
+        _G.AdvanceTime(0.5)
+        assert.equal(0, restarts)
+        cvars.Sound_OutputDriverIndex = "0"
+        _G.VolumeSlidersMMDB.automation.followSystemDefaultAudio = false
+        VS.Presets:RefreshEventState()
+        _G.C_VoiceChat.GetAvailableOutputDevices = function() error("unexpected poll after disable") end
+        _G.AdvanceTime(6)
+        assert.equal(0, restarts)
+    end)
 
     it("coalesces device updates without zone triggers and restores active volumes and mutes", function()
         VS.session.baselineVolumes.Sound_MasterVolume = 0.6

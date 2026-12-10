@@ -796,6 +796,9 @@ initFrame:SetScript("OnEvent", function(self, event)
     -- options frame so it's ready for instant display.
     VS:InitializeSettings()
 
+    _G.SLASH_VOLUMESLIDERSREFRESH1 = "/vsrefresh"
+    SlashCmdList.VOLUMESLIDERSREFRESH = function() VS.Presets:RequestDefaultAudioRefresh() end
+
     if VS.Presets and VS.Presets.RefreshEventState then
         VS.Presets:RefreshEventState()
     end

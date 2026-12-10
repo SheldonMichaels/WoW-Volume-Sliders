@@ -62,7 +62,7 @@ describe("VolumeSliders Settings Automation Module", function()
     it("persists the system default audio checkbox and refreshes device event registration", function()
         local checkbox
         VS.AddTooltip = function(_, frame, tooltip)
-            if tooltip:find("Refresh WoW's audio", 1, true) then checkbox = frame end
+            if tooltip:find("/vsrefresh", 1, true) then checkbox = frame end
         end
         VS:CreateAutomationSettingsContents(CreateFrame("Frame"))
         assert.is_not_nil(checkbox)

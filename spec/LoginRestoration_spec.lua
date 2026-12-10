@@ -81,6 +81,14 @@ describe("Login Restoration Regression", function()
         _G.CreateFrame = realCreateFrame
     end)
 
+    it("registers the manual audio refresh command on login", function()
+        initFrameScript({ UnregisterEvent = function() end }, "PLAYER_LOGIN")
+        VS.Presets.RequestDefaultAudioRefresh = spy.new(function() end)
+        assert.equal("/vsrefresh", _G.SLASH_VOLUMESLIDERSREFRESH1)
+        _G.SlashCmdList.VOLUMESLIDERSREFRESH("")
+        assert.spy(VS.Presets.RequestDefaultAudioRefresh).was_called_with(VS.Presets)
+    end)
+
     it("should restore manual presets as objects and avoid crashing in EvaluateAllPresets", function()
         -- Directly trigger PLAYER_LOGIN
         -- This will trigger RefreshEventState -> OnPresetEvent -> EvaluateAllPresets

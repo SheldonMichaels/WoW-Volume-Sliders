@@ -403,6 +403,8 @@ _G.Sound_GameSystem_GetNumOutputDrivers = function() return 1 end
 _G.Sound_GameSystem_GetOutputDriverNameByIndex = function(index) return "System Default" end
 _G.Sound_GameSystem_RestartSoundSystem = function() end
 
+_G.SlashCmdList = {}
+
 -- C_Timer Mocking Engine
 local mockTime = 0
 local activeTickers = {}

@@ -105,7 +105,7 @@ function VS:CreateAutomationSettingsContents(parentFrame)
         end
         PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
     end)
-    VS:AddTooltip(followDefaultCheck, "Refresh WoW's audio when the system output device changes. Works when Game Sound Output is set to System Default.")
+    VS:AddTooltip(followDefaultCheck, "Set Game Sound Output to System Default to follow device changes that WoW reports. If sound stays on the old device, type /vsrefresh.")
 
     local separator1 = contentFrame:CreateTexture(nil, "ARTWORK")
     separator1:SetHeight(1)

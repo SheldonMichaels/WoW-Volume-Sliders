@@ -45,8 +45,8 @@ local DEFAULT_AUDIO_COOLDOWN = 3.0
 
 local presetFrame = CreateFrame("Frame")
 local monitorAudioDevices = false
-local defaultAudioRefreshPending = false
-local pendingTriggeredByIDChange = false
+local pendingRefreshReason
+local defaultDeviceTicker
 local lastDefaultDeviceID = nil
 local lastDriverSignature = nil
 local suppressDefaultRefreshUntil = -1
@@ -471,16 +471,14 @@ local function RefreshDefaultAudio(generation)
     if generation ~= defaultAudioGeneration then return end
 
     if not CanRefreshDefaultAudio() then
-        defaultAudioRefreshPending = false
-        pendingTriggeredByIDChange = false
+        pendingRefreshReason = nil
         return
     end
 
     local currentDefaultID = GetSystemDefaultOutputDeviceID()
-    -- Skip only when an A -> B device-ID change reverted back to A before restarting.
-    if pendingTriggeredByIDChange and currentDefaultID and lastDefaultDeviceID and currentDefaultID == lastDefaultDeviceID then
-        defaultAudioRefreshPending = false
-        pendingTriggeredByIDChange = false
+    -- An ID-only request needs a changed device that is still visible after debounce.
+    if pendingRefreshReason == "id" and (not currentDefaultID or currentDefaultID == lastDefaultDeviceID) then
+        pendingRefreshReason = nil
         return
     end
 
@@ -499,27 +497,51 @@ local function RefreshDefaultAudio(generation)
     end
     lastDriverSignature = GetOutputDriverSignature()
     suppressDefaultRefreshUntil = GetTime() + DEFAULT_AUDIO_COOLDOWN
-    defaultAudioRefreshPending = false
-    pendingTriggeredByIDChange = false
+    pendingRefreshReason = nil
 
     -- Protect baseline volumes before the restart can emit CVar updates.
     VS:StartHardwareRecovery(nil, nil, true)
     Sound_GameSystem_RestartSoundSystem()
 end
 
-local function ScheduleDefaultAudioRefresh(triggeredByIDChange)
+local function ScheduleDefaultAudioRefresh(reason)
     if not CanRefreshDefaultAudio() then
         return
     end
-    if triggeredByIDChange then
-        pendingTriggeredByIDChange = true
-    end
-    if defaultAudioRefreshPending then
+    if pendingRefreshReason then
+        -- A manual request still applies if a reported device ID later reverts.
+        if reason == "manual" or (reason == "id" and pendingRefreshReason == "event") then
+            pendingRefreshReason = reason
+        end
         return
     end
     local generation = defaultAudioGeneration
-    defaultAudioRefreshPending = true
+    pendingRefreshReason = reason
     C_Timer.After(DEFAULT_AUDIO_DEBOUNCE, function() RefreshDefaultAudio(generation) end)
+end
+
+--- Detects a changed default device ID even when no device event accompanies it.
+-- The first usable reading establishes a baseline, including after voice becomes available.
+local function CheckDefaultDeviceID()
+    if not CanRefreshDefaultAudio() then
+        lastDefaultDeviceID = nil
+        return
+    end
+    local deviceID = GetSystemDefaultOutputDeviceID()
+    if deviceID and lastDefaultDeviceID and deviceID ~= lastDefaultDeviceID then
+        ScheduleDefaultAudioRefresh("id")
+    else
+        lastDefaultDeviceID = deviceID
+    end
+end
+
+--- Requests the same guarded audio recovery when WoW cannot identify a default change.
+function VS.Presets:RequestDefaultAudioRefresh()
+    if not CanRefreshDefaultAudio() then
+        print("Volume Sliders: Select System Default in WoW audio settings and enable Follow System Default Audio under Automation.")
+        return
+    end
+    ScheduleDefaultAudioRefresh("manual")
 end
 
 --- Recheck the first driver-list change seen during this restart's cooldown.
@@ -535,7 +557,7 @@ local function RecheckDriversAfterCooldown(previousSignature, now)
         if not CanRefreshDefaultAudio() then return end
         local signature = GetOutputDriverSignature()
         if signature and signature ~= previousSignature then
-            ScheduleDefaultAudioRefresh(false)
+            ScheduleDefaultAudioRefresh("event")
         end
     end)
 end
@@ -574,13 +596,13 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
             if now < suppressDefaultRefreshUntil then
                 if signatureChanged then RecheckDriversAfterCooldown(previousSignature, now) end
             elseif signatureChanged or (not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot and not recentUserWrite) then
-                ScheduleDefaultAudioRefresh(false)
+                ScheduleDefaultAudioRefresh("event")
             end
         end
     elseif event == "VOICE_CHAT_OUTPUT_DEVICES_UPDATED" or event == "VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED" then
         local currentDefaultID = GetSystemDefaultOutputDeviceID()
         if not CanRefreshDefaultAudio() then
-            if currentDefaultID and not defaultAudioRefreshPending then
+            if currentDefaultID and not pendingRefreshReason then
                 lastDefaultDeviceID = currentDefaultID
             end
             return
@@ -588,7 +610,7 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
 
         local idChanged = currentDefaultID ~= nil and lastDefaultDeviceID ~= nil and currentDefaultID ~= lastDefaultDeviceID
         if idChanged or GetTime() >= suppressDefaultRefreshUntil then
-            ScheduleDefaultAudioRefresh(idChanged)
+            ScheduleDefaultAudioRefresh(idChanged and "id" or "event")
         end
     else
         OnPresetEvent()
@@ -771,12 +793,18 @@ function VS.Presets:RefreshEventState()
         if not lastDriverSignature then
             lastDriverSignature = GetOutputDriverSignature()
         end
+        if not defaultDeviceTicker then
+            defaultDeviceTicker = C_Timer.NewTicker(3, CheckDefaultDeviceID)
+        end
         presetFrame:RegisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
         presetFrame:RegisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
     else
         defaultAudioGeneration = defaultAudioGeneration + 1
-        defaultAudioRefreshPending = false
-        pendingTriggeredByIDChange = false
+        pendingRefreshReason = nil
+        if defaultDeviceTicker then
+            defaultDeviceTicker:Cancel()
+            defaultDeviceTicker = nil
+        end
         lastDefaultDeviceID = nil
         lastDriverSignature = nil
         driverCheckDeadline = nil

@@ -1,4 +1,10 @@
-# Changelog (v3.13.0-beta3)
+# Changelog (v3.13.0-beta4)
+
+## v3.13.0-beta4 — 2026-12-10
+
+- **Follow System Default Audio** now checks for a changed default output even if WoW skips the device notification. If sound stays on the old device, type `/vsrefresh` in chat to switch to the current system default.
+- Fixed cases where editing or deleting presets could change the wrong preset, and where volume or mute settings could be lost after a preset ended or an audio device changed.
+- Improved popup positioning, minimap volume controls, and voice slider defaults. Added Retail 12.1.7 to the supported versions.
 
 ## v3.13.0-beta3 — 2026-12-07
 
