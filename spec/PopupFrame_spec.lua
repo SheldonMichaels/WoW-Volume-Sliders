@@ -6,7 +6,8 @@ require("spec.setup")
 describe("PopupFrame behavioral tests", function()
     local master = "Sound_MasterVolume"
     local VS, presetFrame, brokerFrame, automation, zone
-    local previousSetCVar, previousMaster
+    local pendingMasterUpdates
+    local previousSetCVar, previousMaster, previousGetTime
     local previousRealZone, previousSubZone, previousMinimapZone
 
     local function loadEventModule(name, addonTable)
@@ -30,6 +31,27 @@ describe("PopupFrame behavioral tests", function()
         frame:GetScript("OnEvent")(frame, event, ...)
     end
 
+    local function fireMasterUpdate(value)
+        fireEvent(presetFrame, "CVAR_UPDATE", master, value)
+        fireEvent(brokerFrame, "CVAR_UPDATE", master, value)
+    end
+
+    local function loadMasterBroker()
+        VS.LDB = LibStub("LibDataBroker-1.1")
+        brokerFrame = loadEventModule("MinimapBroker", VS)
+
+        local slider = VS.sliders[master]
+        function slider:SetValue(value)
+            if self.value == value then return end
+            self.value = value
+            self:GetScript("OnValueChanged")(self, value, false)
+        end
+
+        VS.Presets:RefreshEventState()
+        VS.container:Show()
+        return slider
+    end
+
     before_each(function()
         _G.VolumeSlidersMMDB = {
             schemaVersion = 5,
@@ -49,18 +71,19 @@ describe("PopupFrame behavioral tests", function()
         _G.GetSubZoneText = function() return "" end
         _G.GetMinimapZoneText = _G.GetSubZoneText
 
-        brokerFrame = nil
+        brokerFrame, pendingMasterUpdates = nil, nil
+        previousGetTime = GetTime
         previousSetCVar, previousMaster = SetCVar, GetCVar(master)
         _G.SetCVar = function(name, value)
             local oldValue = GetCVar(name)
             previousSetCVar(name, value)
             local newValue = GetCVar(name)
-            -- Deliver Master notifications synchronously to both production listeners.
             if brokerFrame and name == master and newValue ~= oldValue then
-                if presetFrame.events.CVAR_UPDATE then
-                    fireEvent(presetFrame, "CVAR_UPDATE", name, newValue)
+                if pendingMasterUpdates then
+                    table.insert(pendingMasterUpdates, newValue)
+                else
+                    fireMasterUpdate(newValue)
                 end
-                fireEvent(brokerFrame, "CVAR_UPDATE", name, newValue)
             end
         end
 
@@ -95,6 +118,7 @@ describe("PopupFrame behavioral tests", function()
 
     after_each(function()
         _G.SetCVar = previousSetCVar
+        _G.GetTime = previousGetTime
         SetCVar(master, previousMaster)
         _G.GetRealZoneText, _G.GetSubZoneText, _G.GetMinimapZoneText = previousRealZone, previousSubZone, previousMinimapZone
     end)
@@ -228,18 +252,7 @@ describe("PopupFrame behavioral tests", function()
         automation.presets = {
             { name = "Goldshire preset", zones = { "Goldshire" }, volumes = { [master] = 0.69 } },
         }
-        VS.LDB = LibStub("LibDataBroker-1.1")
-        brokerFrame = loadEventModule("MinimapBroker", VS)
-
-        local slider = VS.sliders[master]
-        function slider:SetValue(value)
-            if self.value == value then return end
-            self.value = value
-            self:GetScript("OnValueChanged")(self, value, false)
-        end
-
-        VS.Presets:RefreshEventState()
-        VS.container:Show()
+        local slider = loadMasterBroker()
         SetCVar(master, 0.16)
         assert.equal("16%", slider.valueText:GetText())
         assert.equal(0.16, automation.persistedBaseline[master])
@@ -254,6 +267,54 @@ describe("PopupFrame behavioral tests", function()
         fireEvent(presetFrame, "ZONE_CHANGED_NEW_AREA")
         assert.equal("16%", slider.valueText:GetText())
         assert.equal(0.16, tonumber(GetCVar(master)))
+    end)
+
+    it("restores stacked Master presets after both delayed notifications", function()
+        local first = { name = "40% Master", volumes = { [master] = 0.4 } }
+        local second = { name = "60% Master", volumes = { [master] = 0.6 } }
+        automation.presets = { first, second }
+        SetCVar(master, 1)
+        VS:SyncBaseline(master, 1)
+        local slider = loadMasterBroker()
+
+        local now = GetTime()
+        _G.GetTime = function() return now end
+        local delayed = {}
+        pendingMasterUpdates = delayed
+        VS.Presets:TogglePreset(first, 1)
+        assert.equal(0.4, tonumber(GetCVar(master)))
+        now = now + 1
+        VS.Presets:TogglePreset(second, 2)
+        assert.equal(0.6, tonumber(GetCVar(master)))
+        assert.same({ "0.4", "0.6" }, delayed)
+        pendingMasterUpdates = nil
+
+        for _, value in ipairs(delayed) do
+            fireMasterUpdate(value)
+        end
+
+        VS.Presets:TogglePreset(second, 2)
+        assert.equal(0.4, tonumber(GetCVar(master)))
+        assert.equal("40%", slider.valueText:GetText())
+        VS.Presets:TogglePreset(first, 1)
+        assert.equal(1, tonumber(GetCVar(master)))
+        assert.equal("100%", slider.valueText:GetText())
+        assert.equal(1, automation.persistedBaseline[master])
+    end)
+
+    it("preserves genuine external Master edits while refreshing the slider and broker", function()
+        SetCVar(master, 1)
+        local slider = loadMasterBroker()
+        local externalVolume = 0.7325
+
+        SetCVar(master, externalVolume)
+
+        assert.equal(externalVolume, tonumber(GetCVar(master)))
+        assert.equal(externalVolume, VS.session.baselineVolumes[master])
+        assert.equal(externalVolume, automation.persistedBaseline[master])
+        assert.equal(1 - externalVolume, slider.value)
+        assert.equal("73%", slider.valueText:GetText())
+        assert.equal("73%", VS.VolumeSlidersObject.text)
     end)
 
     it("updates the popup preset label when fishing starts and stops", function()

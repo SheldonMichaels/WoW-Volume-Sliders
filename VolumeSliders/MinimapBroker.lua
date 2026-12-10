@@ -636,16 +636,22 @@ local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("CVAR_UPDATE")
 eventFrame:SetScript("OnEvent", function(self, event, cvarName, value)
     -- Preset evaluation and hardware recovery refresh the display after their own writes.
-    if cvarName == "Sound_MasterVolume"
-        and not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot then
-        -- Update the broker display text.
-        VS.VolumeSlidersObject.text = VS:GetVolumeText()
+    local session = VS.session
+    if cvarName ~= "Sound_MasterVolume" or session.isSettingInternal or session.isHardwareColdBoot then
+        return
+    end
 
-        -- Sync the Master slider if the panel is open.
-        if VS.sliders and VS.sliders["Sound_MasterVolume"] then
-             local val = tonumber(value) or 0
-             VS.sliders["Sound_MasterVolume"]:SetValue(1 - val)
-             VS.sliders["Sound_MasterVolume"].valueText:SetText(VS:FormatVolumeValue(val))
-        end
+    -- Ignore superseded notifications and delayed echoes of internal writes.
+    local updatedValue = tonumber(value)
+    if updatedValue == nil or updatedValue ~= tonumber(GetCVar(cvarName))
+        or updatedValue == session.internalAudioCVarValues[cvarName] then
+        return
+    end
+
+    VS.VolumeSlidersObject.text = VS:GetVolumeText()
+
+    local slider = VS.sliders and VS.sliders[cvarName]
+    if slider then
+        slider:RefreshValue()
     end
 end)
