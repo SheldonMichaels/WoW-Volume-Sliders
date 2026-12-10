@@ -609,8 +609,9 @@ function VS:CreateAutomationSettingsContents(parentFrame)
             for k,v in pairs(preset.modes or {}) do VS.PresetWorkingState.modes[k] = v end
         end
 
-        -- Fill in any missing channels with the current CVar values so the sliders don't default to 100% incorrectly
-        for channelKey, _ in pairs(VolumeSlidersMMDB.channels) do
+        -- Seed only the editor's sliders. The copy above preserves other saved channels.
+        for _, channel in ipairs(channels) do
+            local channelKey = channel.key
             if VS.PresetWorkingState.volumes[channelKey] == nil then
                 VS.PresetWorkingState.volumes[channelKey] = tonumber(GetCVar(channelKey)) or 1
             end
