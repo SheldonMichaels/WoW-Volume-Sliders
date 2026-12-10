@@ -181,6 +181,57 @@ describe("Follow System Default Audio", function()
         assert.are.equal(2, restarts)
     end)
 
+    describe("driver list changes during restart cooldown", function()
+        local function reportHeadset(connected)
+            outputDrivers[3] = connected and "Headset" or nil
+            FireEvent("SOUND_DEVICE_UPDATE")
+        end
+
+        before_each(function()
+            availableDevices = nil
+            delayedHardwareEcho = true
+            EnableSync()
+            reportHeadset(true)
+            _G.AdvanceTime(0.5)
+            assert.equal(1, restarts)
+            reportHeadset(false)
+        end)
+
+        local function finishCooldown()
+            for _ = 1, 5 do _G.AdvanceTime(0.5) end
+            assert.equal(1, restarts)
+            _G.AdvanceTime(0.5)
+            _G.AdvanceTime(0.5)
+        end
+
+        it("reconciles a second hardware change once without another notification", function()
+            finishCooldown()
+            assert.equal(2, restarts)
+            for _ = 1, 12 do _G.AdvanceTime(0.5) end
+            assert.equal(2, restarts)
+        end)
+
+        it("skips a hardware change that reverted before the cooldown ended", function()
+            reportHeadset(true)
+            finishCooldown()
+            assert.equal(1, restarts)
+        end)
+
+        it("respects an explicit driver selected during the cooldown", function()
+            cvars.Sound_OutputDriverIndex = "1"
+            finishCooldown()
+            assert.equal(1, restarts)
+        end)
+
+        it("discards an earlier cooldown when the option is disabled and re-enabled", function()
+            _G.VolumeSlidersMMDB.automation.followSystemDefaultAudio = false
+            VS.Presets:RefreshEventState()
+            EnableSync()
+            finishCooldown()
+            assert.equal(1, restarts)
+        end)
+    end)
+
     it("ignores SOUND_DEVICE_UPDATE echoes caused by user or preset CVar writes", function()
         availableDevices = nil
         EnableSync()

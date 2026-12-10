@@ -50,6 +50,7 @@ local pendingTriggeredByIDChange = false
 local lastDefaultDeviceID = nil
 local lastDriverSignature = nil
 local suppressDefaultRefreshUntil = -1
+local driverCheckDeadline
 local defaultAudioGeneration = 0
 
 local MANAGED_CVARS = {}
@@ -521,6 +522,24 @@ local function ScheduleDefaultAudioRefresh(triggeredByIDChange)
     C_Timer.After(DEFAULT_AUDIO_DEBOUNCE, function() RefreshDefaultAudio(generation) end)
 end
 
+--- Recheck the first driver-list change seen during this restart's cooldown.
+-- Multiple plug/unplug notifications can describe one switch or cancel each other.
+local function RecheckDriversAfterCooldown(previousSignature, now)
+    local deadline = suppressDefaultRefreshUntil
+    if driverCheckDeadline == deadline then return end
+    driverCheckDeadline = deadline
+    local generation = defaultAudioGeneration
+    C_Timer.After(deadline - now, function()
+        if generation ~= defaultAudioGeneration or deadline ~= suppressDefaultRefreshUntil then return end
+        driverCheckDeadline = nil
+        if not CanRefreshDefaultAudio() then return end
+        local signature = GetOutputDriverSignature()
+        if signature and signature ~= previousSignature then
+            ScheduleDefaultAudioRefresh(false)
+        end
+    end)
+end
+
 presetFrame:SetScript("OnEvent", function(self, event, name, value)
     if event == "CVAR_UPDATE" then
         if name == "Sound_OutputDriverName" and monitorAudioDevices then
@@ -541,7 +560,8 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
         -- self-triggering loops on systems where SetCVar fires this event.
         local currentDriver = GetCVar("Sound_OutputDriverName")
         local currentSignature = GetOutputDriverSignature()
-        local signatureChanged = currentSignature ~= nil and lastDriverSignature ~= nil and currentSignature ~= lastDriverSignature
+        local previousSignature = lastDriverSignature
+        local signatureChanged = currentSignature ~= nil and previousSignature ~= nil and currentSignature ~= previousSignature
         lastDriverSignature = currentSignature or lastDriverSignature
 
         if currentDriver ~= VS.session.lastOutputDriver then
@@ -550,10 +570,10 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
         elseif CanRefreshDefaultAudio() then
             local now = GetTime()
             local recentUserWrite = VS.session.lastAudioCvarWriteAt and (now - VS.session.lastAudioCvarWriteAt) < 0.5
-            -- Ignore echoes from our own restart/recovery or from SetCVar on systems where SetCVar
-            -- emits SOUND_DEVICE_UPDATE, unless the driver list itself changed outside cooldown.
-            if now >= suppressDefaultRefreshUntil
-                and (signatureChanged or (not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot and not recentUserWrite)) then
+            -- During cooldown only a distinct driver list warrants a deferred check.
+            if now < suppressDefaultRefreshUntil then
+                if signatureChanged then RecheckDriversAfterCooldown(previousSignature, now) end
+            elseif signatureChanged or (not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot and not recentUserWrite) then
                 ScheduleDefaultAudioRefresh(false)
             end
         end
@@ -759,6 +779,7 @@ function VS.Presets:RefreshEventState()
         pendingTriggeredByIDChange = false
         lastDefaultDeviceID = nil
         lastDriverSignature = nil
+        driverCheckDeadline = nil
         suppressDefaultRefreshUntil = -1
         presetFrame:UnregisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
         presetFrame:UnregisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
