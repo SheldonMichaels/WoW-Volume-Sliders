@@ -9,8 +9,7 @@
 -- 1. O(1) Lookup: Zones are mapped to preset IDs in a hash table for speed.
 -- 2. Priority Stack: Overlapping presets (e.g. Zone + Fishing) are sorted
 --    by user-defined priority before application.
--- 3. Snapshotted Toggles: Manual presets record CVars before applying,
---    allowing for a perfect "undo" toggle.
+-- 3. Manual Preset Stack: Toggling off reveals the remaining presets and baseline.
 --
 -- Author: Sheldon Michaels
 -- License: All Rights Reserved (Non-commercial use permitted)
@@ -227,16 +226,14 @@ function VS.Presets:EvaluateAllPresets()
         table.insert(presetsToApply, wrapper)
     end
 
-    -- 3. Layer volumes over baseline (Respecting Manual Overrides)
-    local activeMutes = {} -- channel => true
+    -- 3. Layer volumes and mutes independently over baseline.
     for _, wrapper in ipairs(presetsToApply) do
         local preset = wrapper.preset
         local isTransient = (wrapper.type == "fishing" or wrapper.type == "lfg")
         for channel, presetVal in pairs(preset.volumes) do
-            -- A preset applies ONLY if the user hasn't moved that slider manually during this session.
-            -- Rule 4 Transient Punch-Through: fishing and lfg bypass manualOverrides.
-            if not sess.manualOverrides[channel] or isTransient then
-                if not preset.ignored or not preset.ignored[channel] then
+            if not preset.ignored or not preset.ignored[channel] then
+                -- Rule 4: Fishing and LFG bypass slider overrides.
+                if not sess.manualOverrides[channel] or isTransient then
                     local mode = preset.modes and preset.modes[channel] or "absolute"
                     local currentVal = targetState[channel]
 
@@ -248,10 +245,13 @@ function VS.Presets:EvaluateAllPresets()
                         -- Default: absolute overwrite
                         targetState[channel] = presetVal
                     end
+                end
 
-                    if preset.mutes and preset.mutes[channel] then
-                        activeMutes[channel] = true
-                    end
+                if preset.mutes and preset.mutes[channel] then
+                    targetMutes[channel] = "0"
+                elseif wrapper.type == "manual" then
+                    -- Rule 1: Clear lower preset mutes while respecting any user mute set since the toggle.
+                    targetMutes[channel] = sess.baselineMutes[channel] or "1"
                 end
             end
         end
@@ -265,8 +265,7 @@ function VS.Presets:EvaluateAllPresets()
         -- Handle Muting (CVars only, Voice is handled via Soft-Mute in UI/DB)
         local muteCvar = VS.CHANNEL_MUTE_CVAR[channel]
         if muteCvar then
-            local shouldMute = activeMutes[channel]
-            local targetMuteValue = shouldMute and "0" or targetMutes[channel]
+            local targetMuteValue = targetMutes[channel]
             local currentMute = GetCVar(muteCvar)
             
             if currentMute ~= targetMuteValue then
@@ -332,7 +331,6 @@ function VS.Presets:TogglePreset(preset, presetIndex)
                         db.automation = db.automation or {}
                         db.automation.persistedBaseline = db.automation.persistedBaseline or {}
                         db.automation.persistedBaseline[channel .. "_Mute"] = "1"
-                        VS:SetInternalAudioCVar(muteCvar, 1)
                     end
                     if channel:find("^Voice_") then
                         db.voice = db.voice or {}
