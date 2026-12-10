@@ -105,7 +105,14 @@ function VS:CreateAutomationSettingsContents(parentFrame)
         end
         PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
     end)
-    VS:AddTooltip(followDefaultCheck, "Set Game Sound Output to System Default to follow device changes that WoW reports. If sound stays on the old device, type /vsrefresh.")
+    VS:AddTooltip(followDefaultCheck, "Set WoW's Game Sound Output to System Default to follow device changes.\n\n- Unplugging, plugging in, or disabling a device switches automatically.\n- Switching Windows default while both devices stay connected can only be detected when WoW Voice Chat is enabled (unavailable on Starter accounts).\n- If sound stays on the old device, type /vsrefresh in chat.")
+
+    local followDefaultNote = contentFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    followDefaultNote:SetPoint("LEFT", followDefaultCheck.text, "RIGHT", 14, 0)
+    followDefaultNote:SetWidth(250)
+    followDefaultNote:SetJustifyH("LEFT")
+    followDefaultNote:SetTextColor(0.75, 0.75, 0.75)
+    followDefaultNote:SetText("Requires WoW Audio set to System Default in Settings")
 
     local separator1 = contentFrame:CreateTexture(nil, "ARTWORK")
     separator1:SetHeight(1)

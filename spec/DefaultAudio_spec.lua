@@ -130,6 +130,22 @@ describe("Follow System Default Audio", function()
         assert.equal(0, restarts)
     end)
 
+    it("does not restart when voice is unavailable and output drivers stay static without engine events", function()
+        availableDevices = nil
+        outputDrivers = { "System Default", "Speakers (EX5)", "Dell S2716DG (NVIDIA High Definition Audio)" }
+        VS.session.baselineVolumes.Sound_MasterVolume = 0.85
+        cvars.Sound_MasterVolume = "0.85"
+        EnableSync()
+
+        for _ = 1, 240 do
+            _G.AdvanceTime(0.25)
+        end
+
+        assert.are.equal(0, restarts)
+        assert.are.equal("0", cvars.Sound_OutputDriverIndex)
+        assert.are.equal("0.85", cvars.Sound_MasterVolume)
+    end)
+
     it("recognizes a silent switch across a temporary gap in voice device readings", function()
         EnableSync()
         availableDevices = nil

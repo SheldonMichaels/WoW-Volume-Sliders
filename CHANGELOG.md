@@ -1,4 +1,8 @@
-# Changelog (v3.13.0-beta5)
+# Changelog (v3.13.0-beta6)
+
+## v3.13.0-beta6 — 2026-12-10
+
+- Clarified the **Follow System Default Audio** note and tooltip under **Automation** settings to show that WoW Audio must be set to System Default and when `/vsrefresh` is needed.
 
 ## v3.13.0-beta5 — 2026-12-10
 

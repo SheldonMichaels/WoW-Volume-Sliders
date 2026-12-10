@@ -61,12 +61,42 @@ describe("VolumeSliders Settings Automation Module", function()
 
     it("persists the system default audio checkbox and refreshes device event registration", function()
         local checkbox
-        VS.AddTooltip = function(_, frame, tooltip)
-            if tooltip:find("/vsrefresh", 1, true) then checkbox = frame end
+        local followTooltip
+        local fontStrings = {}
+        local origCreateFrame = _G.CreateFrame
+        _G.CreateFrame = function(frameType, name, parent, template)
+            local f = origCreateFrame(frameType, name, parent, template)
+            if name == "VSAutomationSettingsContentFrame" then
+                local origCreateFS = f.CreateFontString
+                f.CreateFontString = function(self, ...)
+                    local fs = origCreateFS(self, ...)
+                    table.insert(fontStrings, fs)
+                    return fs
+                end
+            end
+            return f
         end
-        VS:CreateAutomationSettingsContents(CreateFrame("Frame"))
+        VS.AddTooltip = function(_, frame, tooltip)
+            if tooltip:find("/vsrefresh", 1, true) then
+                checkbox = frame
+                followTooltip = tooltip
+            end
+        end
+        VS:CreateAutomationSettingsContents(origCreateFrame("Frame"))
+        _G.CreateFrame = origCreateFrame
+
         assert.is_not_nil(checkbox)
+        assert.is_truthy(followTooltip:find("Voice Chat", 1, true))
         assert.is_false(checkbox:GetChecked())
+
+        local foundNote = false
+        for _, fs in ipairs(fontStrings) do
+            if fs:GetText() == "Requires WoW Audio set to System Default in Settings" then
+                foundNote = true
+                break
+            end
+        end
+        assert.is_true(foundNote)
 
         checkbox:SetChecked(true)
         checkbox:GetScript("OnClick")(checkbox)
