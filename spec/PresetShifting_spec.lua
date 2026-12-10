@@ -10,6 +10,7 @@ describe("Preset shifting integration", function()
     local master = "Sound_MasterVolume"
     local VS, db, automation, presetFrame
     local previousMaster, previousMute
+    local previousRealZone, previousSubZone, previousMinimapZone
 
     local function loadFrameModule(name, addonTable)
         local createFrame = _G.CreateFrame
@@ -61,8 +62,12 @@ describe("Preset shifting integration", function()
     before_each(function()
         previousMaster = GetCVar(master)
         previousMute = GetCVar("Sound_EnableAllSound")
+        previousRealZone, previousSubZone, previousMinimapZone = GetRealZoneText, GetSubZoneText, GetMinimapZoneText
         SetCVar(master, 1)
         SetCVar("Sound_EnableAllSound", 1)
+        _G.GetRealZoneText = function() return "Goldshire" end
+        _G.GetSubZoneText = function() return "" end
+        _G.GetMinimapZoneText = _G.GetSubZoneText
 
         db = {
             schemaVersion = 12,
@@ -108,6 +113,7 @@ describe("Preset shifting integration", function()
     after_each(function()
         SetCVar(master, previousMaster)
         SetCVar("Sound_EnableAllSound", previousMute)
+        _G.GetRealZoneText, _G.GetSubZoneText, _G.GetMinimapZoneText = previousRealZone, previousSubZone, previousMinimapZone
     end)
 
     it("keeps both manual toggles and their order after an in-place save and login", function()
@@ -256,5 +262,45 @@ describe("Preset shifting integration", function()
         assert.same({ [3] = t4 }, automation.activeManualPresets)
         assert.is_nil(db.minimap.mouseActions[1].stringTarget)
         assert.equal("3", db.minimap.mouseActions[2].stringTarget)
+    end)
+
+    local function useSingleMutingPreset()
+        local preset = automation.presets[1]
+        preset.volumes[master] = 0.30
+        preset.mutes[master] = true
+        automation.presets = { preset }
+        return preset
+    end
+
+    local function deleteOnlyActivePreset()
+        assert.equal(0.30, tonumber(GetCVar(master)))
+        assert.equal("0", GetCVar("Sound_EnableAllSound"))
+        selectPreset(1)
+        _G.StaticPopupDialogs.VolumeSlidersDeletePresetConfirm.OnAccept()
+        assert.same({}, automation.presets)
+        assert.same({ volume = 1, enabled = "1" }, {
+            volume = tonumber(GetCVar(master)), enabled = GetCVar("Sound_EnableAllSound"),
+        })
+    end
+
+    it("restores baseline volume and mute when deleting the last active zone preset", function()
+        local preset = useSingleMutingPreset()
+        preset.zones = { "Goldshire" }
+        automation.enableTriggers = true
+        VS.Presets:RefreshEventState()
+        assert.equal(preset, VS.session.activeRegistry.zone[1])
+
+        deleteOnlyActivePreset()
+        assert.same({}, VS.session.activeRegistry.zone)
+    end)
+
+    it("restores baseline volume and mute when deleting the last active manual preset", function()
+        useSingleMutingPreset()
+        activatePreset(1)
+
+        deleteOnlyActivePreset()
+        assert.same({}, VS.session.activeRegistry.manual)
+        assert.same({}, VS.session.manualActivationTimes)
+        assert.same({}, automation.activeManualPresets)
     end)
 end)

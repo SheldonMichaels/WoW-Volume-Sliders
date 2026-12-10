@@ -73,6 +73,7 @@ local activeZones = {}
 -- Track active automation states (e.g., "fishing", "lfg").
 -- These are set externally by Fishing.lua and LFGQueue.lua.
 local activeStates = {}
+local lastEvaluationHadActivePresets = false
 
 -- Tracks manually toggled presets for the current session.
 -- Registry Structure: VS.session.activeRegistry[type][id] = presetObject
@@ -184,6 +185,7 @@ function VS.Presets:EvaluateAllPresets()
         end
         if anyActive then break end
     end
+    lastEvaluationHadActivePresets = anyActive
 
     if not anyActive then
         for k in pairs(sess.manualOverrides) do sess.manualOverrides[k] = nil end
@@ -359,7 +361,9 @@ end
 -- Matches current location and active states to the registry.
 local function OnPresetEvent()
     local db = VolumeSlidersMMDB
-    if not db.automation.presets or #db.automation.presets == 0 then return end
+    local presets = db.automation.presets
+    -- Deleting the final preset still requires an evaluation to restore the baseline.
+    if not presets or (#presets == 0 and not lastEvaluationHadActivePresets) then return end
     
     -- Clear current zone/auto registration in session to recalculate
     local sess = VS.session
@@ -386,8 +390,8 @@ local function OnPresetEvent()
                 local ids = activeZones[zoneStr]
                 if ids then
                     for _, id in ipairs(ids) do
-                        if db.automation.presets[id] then
-                            sess.activeRegistry["zone"][id] = db.automation.presets[id]
+                        if presets[id] then
+                            sess.activeRegistry["zone"][id] = presets[id]
                         end
                     end
                 end
@@ -412,19 +416,21 @@ local function OnPresetEvent()
     -- 3. Check Fishing Automation
     if db.automation.enableFishingVolume and activeStates["fishing"] then
         local fIdx = db.automation.fishingPresetIndex
-        if db.automation.presets[fIdx] then
-            sess.activeRegistry["fishing"][fIdx] = db.automation.presets[fIdx]
+        if presets[fIdx] then
+            sess.activeRegistry["fishing"][fIdx] = presets[fIdx]
         end
     end
 
     -- 4. Check LFG Automation
     if db.automation.enableLfgVolume and activeStates["lfg"] then
         local lIdx = db.automation.lfgPresetIndex
-        if db.automation.presets[lIdx] then
-            sess.activeRegistry["lfg"][lIdx] = db.automation.presets[lIdx]
+        if presets[lIdx] then
+            sess.activeRegistry["lfg"][lIdx] = presets[lIdx]
         end
     end
 
+    -- Invalidate the label cache before evaluation refreshes the popup.
+    sess.presetRegistryVersion = (sess.presetRegistryVersion or 0) + 1
     VS.Presets:EvaluateAllPresets()
 end
 

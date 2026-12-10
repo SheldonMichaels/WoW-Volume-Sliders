@@ -635,7 +635,9 @@ end
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("CVAR_UPDATE")
 eventFrame:SetScript("OnEvent", function(self, event, cvarName, value)
-    if not VS.session.isHardwareColdBoot and cvarName == "Sound_MasterVolume" then
+    -- Preset evaluation and hardware recovery refresh the display after their own writes.
+    if cvarName == "Sound_MasterVolume"
+        and not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot then
         -- Update the broker display text.
         VS.VolumeSlidersObject.text = VS:GetVolumeText()
 

@@ -4,7 +4,31 @@ local spy = require("luassert.spy")
 require("spec.setup")
 
 describe("PopupFrame behavioral tests", function()
-    local VS
+    local master = "Sound_MasterVolume"
+    local VS, presetFrame, brokerFrame, automation, zone
+    local previousSetCVar, previousMaster
+    local previousRealZone, previousSubZone, previousMinimapZone
+
+    local function loadEventModule(name, addonTable)
+        local createFrame = _G.CreateFrame
+        local frame
+        _G.CreateFrame = function(...)
+            frame = createFrame(...)
+            frame.events = {}
+            function frame:RegisterEvent(event) self.events[event] = true end
+            function frame:UnregisterEvent(event) self.events[event] = nil end
+            function frame:UnregisterAllEvents() wipe(self.events) end
+            return frame
+        end
+        assert(loadfile("VolumeSliders/" .. name .. ".lua"))("VolumeSliders", addonTable)
+        _G.CreateFrame = createFrame
+        return frame
+    end
+
+    local function fireEvent(frame, event, ...)
+        assert.is_true(frame.events[event])
+        frame:GetScript("OnEvent")(frame, event, ...)
+    end
 
     before_each(function()
         _G.VolumeSlidersMMDB = {
@@ -16,8 +40,29 @@ describe("PopupFrame behavioral tests", function()
             appearance = {
                 bgColor = { r = 0.05, g = 0.05, b = 0.05, a = 0.95 }
             },
-            channels = {}, layout = {}, voice = {}, minimap = {}, automation = {}, hardware = {}
+            channels = {}, layout = {}, voice = {}, minimap = {}, automation = { presets = {} }, hardware = {}
         }
+        automation = _G.VolumeSlidersMMDB.automation
+        zone = "Stormwind City"
+        previousRealZone, previousSubZone, previousMinimapZone = GetRealZoneText, GetSubZoneText, GetMinimapZoneText
+        _G.GetRealZoneText = function() return zone end
+        _G.GetSubZoneText = function() return "" end
+        _G.GetMinimapZoneText = _G.GetSubZoneText
+
+        brokerFrame = nil
+        previousSetCVar, previousMaster = SetCVar, GetCVar(master)
+        _G.SetCVar = function(name, value)
+            local oldValue = GetCVar(name)
+            previousSetCVar(name, value)
+            local newValue = GetCVar(name)
+            -- Deliver Master notifications synchronously to both production listeners.
+            if brokerFrame and name == master and newValue ~= oldValue then
+                if presetFrame.events.CVAR_UPDATE then
+                    fireEvent(presetFrame, "CVAR_UPDATE", name, newValue)
+                end
+                fireEvent(brokerFrame, "CVAR_UPDATE", name, newValue)
+            end
+        end
 
         local addonName = "VolumeSliders"
         local addonTable = {
@@ -39,14 +84,19 @@ describe("PopupFrame behavioral tests", function()
         addonTable.LDB = { RegisterCallback = function() end }
         addonTable.LDBIcon = { Register = function() end }
 
-        local presetsChunk = loadfile("VolumeSliders/Presets.lua")
-        presetsChunk(addonName, addonTable)
+        presetFrame = loadEventModule("Presets", addonTable)
 
         local popupChunk = assert(loadfile("VolumeSliders/PopupFrame.lua"))
         popupChunk(addonName, addonTable)
 
         VS = addonTable
         VS:CreateOptionsFrame()
+    end)
+
+    after_each(function()
+        _G.SetCVar = previousSetCVar
+        SetCVar(master, previousMaster)
+        _G.GetRealZoneText, _G.GetSubZoneText, _G.GetMinimapZoneText = previousRealZone, previousSubZone, previousMinimapZone
     end)
 
     it("should close on outside click when persistentWindow is false", function()
@@ -153,6 +203,93 @@ describe("PopupFrame behavioral tests", function()
         -- Cleanup
         VS.Presets.GetActivePresetsButtonText = originalGetText
         setTextSpy:revert()
+    end)
+
+    it("updates the popup preset label immediately on entering and leaving a matching zone", function()
+        automation.enableTriggers = true
+        automation.presets = { { name = "Goldshire preset", zones = { "Goldshire" }, volumes = {} } }
+        VS.Presets:RefreshEventState()
+        VS.container:Show()
+        assert.equal("Presets", VS.presetDropdown.Text:GetText())
+
+        zone = "Goldshire"
+        fireEvent(presetFrame, "ZONE_CHANGED_NEW_AREA")
+        assert.equal("Goldshire preset", VS.Presets:GetActiveTriggersString())
+        assert.equal("Goldshire preset", VS.presetDropdown.Text:GetText())
+
+        zone = "Stormwind City"
+        fireEvent(presetFrame, "ZONE_CHANGED_NEW_AREA")
+        assert.equal("None", VS.Presets:GetActiveTriggersString())
+        assert.equal("Presets", VS.presetDropdown.Text:GetText())
+    end)
+
+    it("restores Master on zone exit when a preset write notifies the minimap broker", function()
+        automation.enableTriggers = true
+        automation.presets = {
+            { name = "Goldshire preset", zones = { "Goldshire" }, volumes = { [master] = 0.69 } },
+        }
+        VS.LDB = LibStub("LibDataBroker-1.1")
+        brokerFrame = loadEventModule("MinimapBroker", VS)
+
+        local slider = VS.sliders[master]
+        function slider:SetValue(value)
+            if self.value == value then return end
+            self.value = value
+            self:GetScript("OnValueChanged")(self, value, false)
+        end
+
+        VS.Presets:RefreshEventState()
+        VS.container:Show()
+        SetCVar(master, 0.16)
+        assert.equal("16%", slider.valueText:GetText())
+        assert.equal(0.16, automation.persistedBaseline[master])
+
+        zone = "Goldshire"
+        fireEvent(presetFrame, "ZONE_CHANGED_NEW_AREA")
+        assert.equal("69%", slider.valueText:GetText())
+        assert.equal(0.69, tonumber(GetCVar(master)))
+        assert.equal(0.16, automation.persistedBaseline[master])
+
+        zone = "Stormwind City"
+        fireEvent(presetFrame, "ZONE_CHANGED_NEW_AREA")
+        assert.equal("16%", slider.valueText:GetText())
+        assert.equal(0.16, tonumber(GetCVar(master)))
+    end)
+
+    it("updates the popup preset label when fishing starts and stops", function()
+        automation.enableFishingVolume = true
+        automation.fishingPresetIndex = 1
+        automation.presets = { { name = "Fishing", volumes = {} } }
+
+        local previousUnitAffectingCombat = UnitAffectingCombat
+        _G.UnitAffectingCombat = function() return false end
+        local fishingFrame = loadEventModule("Fishing", VS)
+        _G.UnitAffectingCombat = previousUnitAffectingCombat
+        VS.Fishing:Initialize()
+
+        assert.equal("Presets", VS.presetDropdown.Text:GetText())
+        fireEvent(fishingFrame, "UNIT_SPELLCAST_CHANNEL_START", "player", "cast", 131474)
+        assert.equal("Fishing", VS.presetDropdown.Text:GetText())
+        fireEvent(fishingFrame, "UNIT_SPELLCAST_CHANNEL_STOP", "player")
+        assert.equal("Presets", VS.presetDropdown.Text:GetText())
+    end)
+
+    it("updates the popup preset label when an LFG proposal starts and ends", function()
+        automation.enableLfgVolume = true
+        automation.lfgPresetIndex = 1
+        automation.presets = { { name = "LFG", volumes = {} } }
+
+        local previousGetLFGProposal = GetLFGProposal
+        _G.GetLFGProposal = function() return true end
+        local lfgFrame = loadEventModule("LFGQueue", VS)
+        _G.GetLFGProposal = previousGetLFGProposal
+        VS.LFGQueue:Initialize()
+
+        assert.equal("Presets", VS.presetDropdown.Text:GetText())
+        fireEvent(lfgFrame, "LFG_PROPOSAL_SHOW")
+        assert.equal("LFG", VS.presetDropdown.Text:GetText())
+        fireEvent(lfgFrame, "LFG_PROPOSAL_DONE")
+        assert.equal("Presets", VS.presetDropdown.Text:GetText())
     end)
 
     it("recalculates the preset label on window resize (OnSizeChanged)", function()
