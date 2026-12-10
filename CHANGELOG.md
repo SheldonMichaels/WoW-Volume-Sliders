@@ -1,4 +1,10 @@
-# Changelog (v3.13.0-beta4)
+# Changelog (v3.13.0-beta5)
+
+## v3.13.0-beta5 — 2026-12-10
+
+- **Follow System Default Audio** now remembers the last known output when WoW temporarily loses its device list. Connecting or disconnecting a device during that gap can still trigger an audio refresh.
+- If game sound stays on the old device after you change the Windows default, type `/vsrefresh` with **Follow System Default Audio** enabled and WoW’s output set to **System Default**.
+- The last manual preset you turn on now keeps priority after a computer restart. Turning off a preset restored from older settings also keeps it off after the next login.
 
 ## v3.13.0-beta4 — 2026-12-10
 
