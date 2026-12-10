@@ -377,6 +377,16 @@ describe("Follow System Default Audio", function()
         assert.are.equal("0.4", cvars.Sound_MasterVolume)
     end)
 
+    it("keeps a manual Master wheel adjustment made during device recovery", function()
+        cvars.Sound_MasterVolume = "0.70"
+        _G.VolumeSlidersMMDB.toggles = {}
+        VS:StartHardwareRecovery(0.4, "Headset")
+        VS:AdjustVolume(1, 0.05)
+        _G.AdvanceTime(2)
+        assert.equal(0.75, tonumber(cvars.Sound_MasterVolume))
+        assert.equal(0.75, VS.session.baselineVolumes.Sound_MasterVolume)
+    end)
+
     it("lets a Blizzard UI device selection supersede automatic recovery", function()
         _G.VolumeSlidersMMDB.automation.enableDeviceVolumes = true
         _G.VolumeSlidersMMDB.hardware.deviceVolumes["Headset"] = 0.4

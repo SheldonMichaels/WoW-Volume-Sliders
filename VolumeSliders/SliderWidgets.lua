@@ -427,11 +427,13 @@ end
 --- @param setterFunc function Sets value (0–100 scale).
 --- @param displayInverted boolean If true, displayed percentage is inverted.
 --- @param tooltipText string? Optional tooltip shown on the title label.
---- @param muteKey string? Optional key for manual mute save/restore in SavedVariables.
+--- @param channelKey string Channel identifier used for presets and sample sounds.
+--- @param canMute boolean? Whether the channel has a soft-mute checkbox.
 --- @return Slider The created voice slider widget.
-function VS:CreateVoiceSlider(parent, name, label, getterFunc, setterFunc, displayInverted, tooltipText, muteKey)
+function VS:CreateVoiceSlider(parent, name, label, getterFunc, setterFunc, displayInverted, tooltipText, channelKey, canMute)
     local slider = CreateSliderBase(parent, name, label, tooltipText)
     local db = VolumeSlidersMMDB
+    local muteKey = canMute and channelKey
 
     ---------------------------------------------------------------------------
     -- Mute Checkbox (optional — only if muteKey is provided)
@@ -507,6 +509,10 @@ function VS:CreateVoiceSlider(parent, name, label, getterFunc, setterFunc, displ
         self.valueText:SetText(VS:FormatVolumeValue(val))
 
         if self.isRefreshing then return end
+        if getterFunc() == nil then
+            self:RefreshValue()
+            return
+        end
 
         if VS.CancelHardwareRecovery then VS:CancelHardwareRecovery() end
 
@@ -515,25 +521,18 @@ function VS:CreateVoiceSlider(parent, name, label, getterFunc, setterFunc, displ
             rawValue = 1.0 - rawValue
         end
 
-        if muteKey and slider.muteCheck and slider.muteCheck:GetChecked() then
-             slider.muteCheck:SetChecked(false)
-             db.voice["MuteState_"..muteKey] = false
-        end
-
-        if not db.voice["MuteState_"..muteKey] then
-            setterFunc(rawValue * 100)
-            self.valueText:SetText(VS:FormatVolumeValue(rawValue))
-            
-            -- Unified State Sync: Keep the baseline informed of manual user adjustments.
-            VS:SyncBaseline(muteKey, rawValue)
-
-            if VS.PlaySampleSound then
-                VS:PlaySampleSound(muteKey, rawValue)
-            end
-        end
-
+        local rawPercent = math_floor(rawValue * 100 + 0.5)
         if muteKey then
-            db.voice["SavedVol_"..muteKey] = rawValue * 100
+            slider.muteCheck:SetChecked(false)
+            db.voice["MuteState_"..muteKey] = false
+            db.voice["SavedVol_"..muteKey] = rawPercent
+        end
+        setterFunc(rawPercent)
+        -- Login and the preset engine store the native 0–100 sensitivity threshold.
+        local baseline = channelKey == "Voice_MicSensitivity" and rawPercent or rawPercent / 100
+        VS:SyncBaseline(channelKey, baseline)
+        if VS.PlaySampleSound then
+            VS:PlaySampleSound(channelKey, val)
         end
     end)
 

@@ -453,6 +453,21 @@ function VS:GetVolumeText()
     return self:FormatVolumeValue(self:GetMasterVolume())
 end
 
+--- Reads a channel offered by the minimap wheel and volume tooltip.
+-- @param channel string Game sound CVar or voice input/output channel.
+-- @return number? Current volume in [0, 1], or nil when unavailable.
+-- @return function? Voice setter accepting a percentage; game sound uses SetCVar.
+function VS:GetScrollableVolume(channel)
+    if channel == "Voice_ChatVolume" then
+        local percent = C_VoiceChat.GetOutputVolume()
+        return percent and percent / 100, C_VoiceChat.SetOutputVolume
+    elseif channel == "Voice_MicVolume" then
+        local percent = C_VoiceChat.GetInputVolume()
+        return percent and percent / 100, C_VoiceChat.SetInputVolume
+    end
+    return tonumber(GetCVar(channel))
+end
+
 --- Adjust a volume channel by one increment in the given direction.
 -- @param delta number Positive = volume up, negative = volume down.
 -- @param customStep? number Optional. Force a specific increment.
@@ -461,8 +476,12 @@ function VS:AdjustVolume(delta, customStep, cvar)
     local targetCVar = cvar or "Sound_MasterVolume"
     local increment = customStep
     
-    local volStr = GetCVar(targetCVar) or "1"
-    local current = tonumber(volStr) or 1
+    local current, setVoiceVolume = self:GetScrollableVolume(targetCVar)
+    local voice = VolumeSlidersMMDB.voice
+    local muted = setVoiceVolume and voice["MuteState_" .. targetCVar]
+    if setVoiceVolume and current == nil then return end
+    if muted then current = (voice["SavedVol_" .. targetCVar] or 100) / 100 end
+    current = current or 1
 
     -- Logic: If no custom step is provided, use dynamic increments based on volume level and modifiers.
     if not increment then
@@ -484,10 +503,20 @@ function VS:AdjustVolume(delta, customStep, cvar)
         current = current - increment
     end
 
-    -- Safety: Clamp to the valid [0, 1] range and persist to global WoW CVars.
+    -- Adjust the saved unmute level without opening a muted microphone.
     current = math_max(0, math_min(1, current))
-    self:MarkAudioCvarWrite()
-    SetCVar(targetCVar, current)
+    if setVoiceVolume then
+        local percent = math_floor(current * 100 + 0.5)
+        current = percent / 100
+        voice["SavedVol_" .. targetCVar] = percent
+        if not muted then setVoiceVolume(percent) end
+    else
+        if targetCVar == "Sound_MasterVolume" and self.session.isHardwareColdBoot then
+            self:CancelHardwareRecovery()
+        end
+        self:MarkAudioCvarWrite()
+        SetCVar(targetCVar, current)
+    end
 
     -- Broker Sync: Update the DataBroker text ONLY if we adjusted the Master Volume.
     if targetCVar == "Sound_MasterVolume" and VS.VolumeSlidersObject then
@@ -496,13 +525,11 @@ function VS:AdjustVolume(delta, customStep, cvar)
 
     -- UI Sync: If the popup panel is open, push the new value into the specific slider widget.
     if VS.sliders and VS.sliders[targetCVar] then
-         local sliderVal = 1 - current
-         VS.sliders[targetCVar]:SetValue(sliderVal)
-         VS.sliders[targetCVar].valueText:SetText(self:FormatVolumeValue(current))
+        VS.sliders[targetCVar]:RefreshValue()
     end
 
     -- Unified State Sync: Keep the baseline informed of manual user adjustments.
-    self:SyncBaseline(targetCVar, current)
+    if not muted then self:SyncBaseline(targetCVar, current) end
 
     -- Sample Sound: Play a test chime if enabled.
     if self.PlaySampleSound then

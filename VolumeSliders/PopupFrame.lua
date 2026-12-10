@@ -520,22 +520,28 @@ function VS:CreateOptionsFrame()
     VS.sliders["Sound_PingVolume"] = pingsSlider
 
     -- Voice Chat Volume
-    local voiceChatSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceChat", "Voice", C_VoiceChat.GetOutputVolume, C_VoiceChat.SetOutputVolume, false, "Voice Chat Output Volume", "Voice_ChatVolume")
+    local voiceChatSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceChat", "Voice", C_VoiceChat.GetOutputVolume, C_VoiceChat.SetOutputVolume, false, "Voice Chat Output Volume", "Voice_ChatVolume", true)
     voiceChatSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 8 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_ChatVolume"] = voiceChatSlider
 
     -- Voice Chat Ducking (Inverted: Game value is ducking 0-1 scale. UI value is 'ducking strength%')
-    local duckingSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceDucking", "Voice BG", function() return C_VoiceChat.GetMasterVolumeScale() * 100 end, function(val) C_VoiceChat.SetMasterVolumeScale(val / 100) end, true, "Voice Chat Ducking\nLow = Game sound mutes entirely when players speak.\nHigh = Game sound ignores speaking players.", nil)
+    local function GetDuckingPercent()
+        local scale = C_VoiceChat.GetMasterVolumeScale()
+        return scale and scale * 100
+    end
+    local duckingSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceDucking", "Voice BG",
+        GetDuckingPercent, function(val) C_VoiceChat.SetMasterVolumeScale(val / 100) end, true,
+        "Voice Chat Ducking\nHigher values reduce game audio more while players speak.", "Voice_ChatDucking")
     duckingSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 9 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_ChatDucking"] = duckingSlider
 
     -- Microphone Volume
-    local micVolSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicVolume", "Mic Vol", C_VoiceChat.GetInputVolume, C_VoiceChat.SetInputVolume, false, "Microphone Input Volume", "Voice_MicVolume")
+    local micVolSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicVolume", "Mic Vol", C_VoiceChat.GetInputVolume, C_VoiceChat.SetInputVolume, false, "Microphone Input Volume", "Voice_MicVolume", true)
     micVolSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 10 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_MicVolume"] = micVolSlider
 
     -- Microphone Sensitivity (Inverted)
-    local micSensSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicSensitivity", "Mic Sens", C_VoiceChat.GetVADSensitivity, C_VoiceChat.SetVADSensitivity, true, "Microphone Activation Sensitivity", nil)
+    local micSensSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicSensitivity", "Mic Sens", C_VoiceChat.GetVADSensitivity, C_VoiceChat.SetVADSensitivity, true, "Microphone Activation Sensitivity", "Voice_MicSensitivity")
     micSensSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 11 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_MicSensitivity"] = micSensSlider
 

@@ -160,8 +160,8 @@ VS.VolumeSlidersObject = VS.LDB:NewDataObject("Volume Sliders", {
                     end
                 end
             elseif item.type == "ChannelVolume" and item.channel then
-                local valStr = GetCVar(item.channel) or "0"
-                local valueText = VS:FormatVolumeValue(tonumber(valStr) or 0)
+                local value = VS:GetScrollableVolume(item.channel)
+                local valueText = value and VS:FormatVolumeValue(value) or "Unavailable"
                 local niceNames = {
                     ["Sound_MasterVolume"] = "Master",
                     ["Sound_SFXVolume"] = "SFX",

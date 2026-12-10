@@ -86,7 +86,7 @@ describe("VolumeSliders Settings Automation Module", function()
     end)
 end)
 
-describe("Preset editor voice settings", function()
+describe("Voice controls and preset editor voice settings", function()
     local master, output, mic = "Sound_MasterVolume", "Voice_ChatVolume", "Voice_MicVolume"
     local VS, db
     local previousDB, previousVoiceChat, previousGetCVar, previousSetCVar
@@ -105,7 +105,7 @@ describe("Preset editor voice settings", function()
         _G.GetCVar = function(name) return cvars[name] end
         _G.SetCVar = function(name, value) cvars[name] = tostring(value) end
 
-        local voiceOutput, micInput, ducking, sensitivity = 35, 55, 0.6, 0.4
+        local voiceOutput, micInput, ducking, sensitivity = 35, 55, 0.6, 40
         _G.C_VoiceChat = setmetatable({
             GetOutputVolume = function() return voiceOutput end,
             SetOutputVolume = function(value) voiceOutput = value end,
@@ -150,7 +150,7 @@ describe("Preset editor voice settings", function()
         assert.equal(35, C_VoiceChat.GetOutputVolume())
         assert.equal(55, C_VoiceChat.GetInputVolume())
         assert.equal(0.6, C_VoiceChat.GetMasterVolumeScale())
-        assert.equal(0.4, C_VoiceChat.GetVADSensitivity())
+        assert.equal(40, C_VoiceChat.GetVADSensitivity())
         assert.equal(saved, VS.session.activeRegistry.manual[1])
         assert.equal("0.6", GetCVar(master))
         assert.same({
@@ -169,6 +169,96 @@ describe("Preset editor voice settings", function()
         assert.equal("0.8", GetCVar(master))
         assert.equal(35, C_VoiceChat.GetOutputVolume())
         assert.equal(55, C_VoiceChat.GetInputVolume())
+    end)
+
+    it("moves both inverted voice sliders and preserves their native baseline units", function()
+        VS:CreateOptionsFrame()
+        db.toggles.playSampleSound = true
+        for channel, expected in pairs({ Voice_ChatDucking = 0.25, Voice_MicSensitivity = 25 }) do
+            local slider = VS.sliders[channel]
+            assert.is_nil(slider.RefreshMute)
+            slider:GetScript("OnValueChanged")(slider, 0.25)
+            assert.equal("75%", slider.valueText:GetText())
+            assert.equal(expected, db.automation.persistedBaseline[channel])
+            assert.is_not_nil(VS.session.soundDebounceTimers[channel])
+            VS.session.soundDebounceTimers[channel]:Cancel()
+            slider:RefreshValue()
+            assert.equal("75%", slider.valueText:GetText())
+        end
+        VS.Presets:EvaluateAllPresets()
+        assert.equal(0.25, C_VoiceChat.GetMasterVolumeScale())
+        assert.equal(25, C_VoiceChat.GetVADSensitivity())
+    end)
+
+    local function scrollVoice(channel, direction)
+        db.minimap.mouseActions = {
+            { trigger = "Scroll", effect = "SCROLL_VOLUME", stringTarget = channel, numStep = 0.05 },
+        }
+        assert.is_true(VS:ProcessMinimapAction("Scroll", nil, direction))
+        assert.is_nil(GetCVar(channel))
+    end
+
+    it("adjusts voice and microphone through minimap bindings before and after opening the popup", function()
+        assert(loadfile("VolumeSliders/MinimapBroker.lua"))("VolumeSliders", VS)
+        for _, openPopup in ipairs({ false, true }) do
+            if openPopup then VS:CreateOptionsFrame() end
+            C_VoiceChat.SetOutputVolume(40)
+            C_VoiceChat.SetInputVolume(40)
+            scrollVoice(output, -1)
+            scrollVoice(mic, -1)
+            assert.equal(35, C_VoiceChat.GetOutputVolume())
+            assert.equal(35, C_VoiceChat.GetInputVolume())
+            assert.equal(0.35, db.automation.persistedBaseline[output])
+            assert.equal(0.35, db.automation.persistedBaseline[mic])
+            if openPopup then
+                assert.equal("35%", VS.sliders[output].valueText:GetText())
+                assert.equal("35%", VS.sliders[mic].valueText:GetText())
+            end
+        end
+    end)
+
+    it("shows actual voice and microphone levels in configured broker tooltip rows", function()
+        assert(loadfile("VolumeSliders/MinimapBroker.lua"))("VolumeSliders", VS)
+        db.minimap.minimapTooltipOrder = {
+            { type = "ChannelVolume", channel = output }, { type = "ChannelVolume", channel = mic },
+        }
+        local lines = {}
+        VS.VolumeSlidersObject.OnTooltipShow({
+            GetOwner = function() end,
+            AddLine = function(_, text) table.insert(lines, text) end,
+        })
+        assert.equal("Voice Chat: |cffffffff35%|r", lines[2])
+        assert.equal("Mic Volume: |cffffffff55%|r", lines[3])
+    end)
+
+    it("opens the popup and ignores voice edits when the provider returns no level", function()
+        C_VoiceChat.GetOutputVolume = function() end
+        C_VoiceChat.GetMasterVolumeScale = function() end
+        C_VoiceChat.SetOutputVolume = function() error("unavailable voice output") end
+        C_VoiceChat.SetMasterVolumeScale = function() error("unavailable ducking") end
+        assert(loadfile("VolumeSliders/MinimapBroker.lua"))("VolumeSliders", VS)
+        VS:CreateOptionsFrame()
+        scrollVoice(output, 1)
+        local slider = VS.sliders.Voice_ChatDucking
+        slider:GetScript("OnValueChanged")(slider, 0.25)
+        assert.is_nil(db.automation.persistedBaseline[output])
+        assert.is_nil(db.automation.persistedBaseline.Voice_ChatDucking)
+    end)
+
+    it("adjusts the saved microphone level while soft-muted and restores it on unmute", function()
+        assert(loadfile("VolumeSliders/MinimapBroker.lua"))("VolumeSliders", VS)
+        VS:CreateOptionsFrame()
+        local check = VS.sliders[mic].muteCheck
+        check:SetChecked(true)
+        check:GetScript("OnClick")(check)
+        scrollVoice(mic, 1)
+        assert.equal(0, C_VoiceChat.GetInputVolume())
+        assert.is_true(check:GetChecked())
+        assert.equal(60, db.voice["SavedVol_" .. mic])
+        check:SetChecked(false)
+        check:GetScript("OnClick")(check)
+        assert.equal(60, C_VoiceChat.GetInputVolume())
+        assert.equal(0.6, db.automation.persistedBaseline[mic])
     end)
 
     it("preserves stored voice fields without adding missing ones when editing a preset", function()
