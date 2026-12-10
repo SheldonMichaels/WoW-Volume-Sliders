@@ -52,6 +52,7 @@ local lastDefaultDeviceID = nil
 local lastDriverSignature = nil
 local suppressDefaultRefreshUntil = -1
 local defaultAudioGeneration = 0
+local presetVolumeWrites = {}
 
 local MANAGED_CVARS = {}
 if VS.DEFAULT_CVAR_ORDER then
@@ -125,6 +126,10 @@ local function SetCurrentVolume(channel, volume)
         C_VoiceChat.SetVADSensitivity(volume)
     else
         SetCVar(channel, volume)
+        presetVolumeWrites[channel] = {
+            value = tonumber(GetCVar(channel)),
+            baseline = VS.session.baselineVolumes[channel],
+        }
     end
 end
 
@@ -523,7 +528,15 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
             -- Global Resistance: Hardware switch detected from Blizzard UI or elsewhere.
             VS:StartHardwareRecovery()
         elseif MANAGED_CVARS[name] and not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot then
-            VS:SyncBaseline(name, tonumber(value) or 1)
+            local updatedValue = tonumber(value) or 1
+            local presetWrite = presetVolumeWrites[name]
+            -- A volume notification can arrive after preset evaluation clears isSettingInternal.
+            if presetWrite and presetWrite.value == updatedValue
+                and presetWrite.baseline == VS.session.baselineVolumes[name] then
+                return
+            end
+            presetVolumeWrites[name] = nil
+            VS:SyncBaseline(name, updatedValue)
         end
     elseif event == "SOUND_DEVICE_UPDATE" then
         -- [RESILIENCE] Hardware switch/unplug detected from game engine.
