@@ -123,6 +123,55 @@ describe("PopupFrame behavioral tests", function()
         _G.GetRealZoneText, _G.GetSubZoneText, _G.GetMinimapZoneText = previousRealZone, previousSubZone, previousMinimapZone
     end)
 
+    it("anchors first opens from the key binding and compartment without a previous broker click", function()
+        loadEventModule("Init", VS)
+        VolumeSliders_ToggleWindow()
+        assert.is_true(VS.container:IsShown())
+        assert.equal("CENTER", VS.container.points[1] and VS.container.points[1].point)
+        VolumeSliders_ToggleWindow()
+        VolumeSliders_OnAddonCompartmentClick("VolumeSliders", CreateFrame("Button"))
+        assert.is_true(VS.container:IsShown())
+        assert.equal("CENTER", VS.container.points[1] and VS.container.points[1].point)
+    end)
+
+    it("resets a dragged popup to the clicked broker without moving the minimap icon", function()
+        local db = VolumeSlidersMMDB
+        VS.RefreshMinimapTooltip = function() end
+        db.minimap.mouseActions = { { trigger = "MiddleButton", effect = "RESET_POSITION" } }
+        db.layout.customX, db.layout.customY = 120, 240
+        db.minimap.minimalistOffsetX = 80
+        VS.minimalistButton = CreateFrame("Button")
+        VS.minimalistButton:SetPoint("CENTER", Minimap, "CENTER", 80, 0)
+        VS:Reposition()
+        assert.equal(120, VS.container.points[1].x)
+        local broker = CreateFrame("Button")
+        VS:ProcessMinimapAction("MiddleButton", broker)
+        assert.is_nil(db.layout.customX)
+        assert.is_nil(db.layout.customY)
+        assert.equal(broker, VS.container.points[1].relFrame)
+        assert.equal(80, VS.minimalistButton.points[1].x)
+        assert.equal(80, db.minimap.minimalistOffsetX)
+        assert.is_nil(db.minimalistOffsetX)
+        loadEventModule("Init", VS)
+        VolumeSliders_ToggleWindow()
+        assert.equal(broker, VS.container.points[1].relFrame)
+    end)
+
+    it("toggles zone automation and its popup checkbox through a minimap binding", function()
+        local db = VolumeSlidersMMDB
+        VS.RefreshMinimapTooltip = function() end
+        db.minimap.mouseActions = { { trigger = "MiddleButton", effect = "TOGGLE_TRIGGERS" } }
+        automation.presets = { { name = "City", zones = { zone }, volumes = {} } }
+        automation.enableTriggers = false
+        for _, enabled in ipairs({ true, false }) do
+            VS:ProcessMinimapAction("MiddleButton", CreateFrame("Button"))
+            assert.equal(enabled, automation.enableTriggers)
+            assert.equal(enabled, VS.triggerCheck:GetChecked())
+            assert.equal(enabled and "City" or "None", VS.Presets:GetActiveTriggersString())
+            assert.is_nil(db.enableTriggers)
+        end
+    end)
+
     it("should close on outside click when persistentWindow is false", function()
         _G.VolumeSlidersMMDB.toggles.persistentWindow = false
         VS.container:Show()

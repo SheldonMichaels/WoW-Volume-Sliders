@@ -868,17 +868,13 @@ function VS:ProcessMinimapAction(triggerStr, clickedFrame, delta)
                     Settings.OpenToCategory("Volume Sliders")
                 end
             elseif eff == "RESET_POSITION" then
-                -- Reset the minimalist button to its default corner anchor.
-                VolumeSlidersMMDB.minimalistOffsetX = -35
-                VolumeSlidersMMDB.minimalistOffsetY = -5
-                if VS.minimalistButton then
-                    VS.minimalistButton:ClearAllPoints()
-                    VS.minimalistButton:SetPoint("BOTTOMRIGHT", Minimap, "BOTTOMRIGHT", -35, -5)
-                end
+                db.layout.customX, db.layout.customY = nil, nil
+                VS.brokerFrame = clickedFrame or VS.brokerFrame
+                VS:Reposition()
             elseif eff == "TOGGLE_TRIGGERS" then
-                VolumeSlidersMMDB.enableTriggers = not VolumeSlidersMMDB.enableTriggers
+                db.automation.enableTriggers = not db.automation.enableTriggers
                 if VS.Presets and VS.Presets.RefreshEventState then VS.Presets:RefreshEventState() end
-                if VS.triggerCheck then VS.triggerCheck:SetChecked(VolumeSlidersMMDB.enableTriggers) end
+                if VS.triggerCheck then VS.triggerCheck:SetChecked(db.automation.enableTriggers) end
                 PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
             elseif eff == "SCROLL_VOLUME" then
                 local channel = action.stringTarget or "Sound_MasterVolume"

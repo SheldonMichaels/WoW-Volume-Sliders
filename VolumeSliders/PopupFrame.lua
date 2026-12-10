@@ -1128,11 +1128,10 @@ function VS:Reposition()
     end
 
     local frame = VS.brokerFrame
-    if not frame then return end
-
-    local showBelow = select(2, frame:GetCenter()) > UIParent:GetHeight()/2
-
-    if showBelow then
+    local centerY = frame and select(2, frame:GetCenter())
+    if not centerY then
+        VS.container:SetPoint("CENTER", UIParent, "CENTER")
+    elseif centerY > UIParent:GetHeight()/2 then
         VS.container:SetPoint("TOP", frame, "BOTTOM", 0, 0)
     else
         VS.container:SetPoint("BOTTOM", frame, "TOP", 0, 0)
