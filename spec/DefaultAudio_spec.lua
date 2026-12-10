@@ -290,6 +290,11 @@ describe("Follow System Default Audio", function()
         assert.are.equal(0, restarts)
         assert.is_nil(registeredEvents[deviceEvent])
         assert.is_nil(registeredEvents[activeDeviceEvent])
+        assert.is_nil(registeredEvents.SOUND_DEVICE_UPDATE)
+        assert.is_true(registeredEvents.CVAR_UPDATE)
+
+        _G.SetCVar("Sound_OutputDriverName", "USB")
+        assert.is_false(VS.session.isHardwareColdBoot)
     end)
 
     it("defers a refresh until a cinematic ends", function()
@@ -357,9 +362,104 @@ describe("Follow System Default Audio", function()
         assert.is_nil(_G.VolumeSlidersMMDB.automation.persistedBaseline.cameraDistanceMaxZoomFactor)
         assert.is_nil(_G.VolumeSlidersMMDB.automation.persistedBaseline.Sound_ListenerAtCharacter)
 
-        FireEvent("CVAR_UPDATE", "Sound_MusicVolume", "0.35")
-        FireEvent("CVAR_UPDATE", "Sound_EnableMusic", "0")
+        _G.SetCVar("Sound_MusicVolume", 0.35)
+        _G.SetCVar("Sound_EnableMusic", 0)
         assert.are.equal(0.35, _G.VolumeSlidersMMDB.automation.persistedBaseline.Sound_MusicVolume)
         assert.are.equal("0", _G.VolumeSlidersMMDB.automation.persistedBaseline.Sound_MusicVolume_Mute)
+    end)
+
+    it("preserves a Blizzard Music volume change when a Master-only preset takes effect while idle", function()
+        local preset = { volumes = { Sound_MasterVolume = 0.4 } }
+        local automation = _G.VolumeSlidersMMDB.automation
+        automation.presets = { preset }
+        VS.session.baselineVolumes.Sound_MusicVolume = 0.70
+        cvars.Sound_MusicVolume = "0.70"
+        VS.Presets:RefreshEventState()
+
+        _G.SetCVar("Sound_MusicVolume", 0.25)
+        VS.Presets:TogglePreset(preset, 1)
+
+        assert.are.equal("0.4", cvars.Sound_MasterVolume)
+        assert.are.equal("0.25", cvars.Sound_MusicVolume)
+        assert.are.equal(0.25, VS.session.baselineVolumes.Sound_MusicVolume)
+        assert.are.equal(0.25, automation.persistedBaseline.Sound_MusicVolume)
+    end)
+
+    it("preserves Blizzard Music mute and unmute changes while automation is idle", function()
+        local preset = { volumes = { Sound_MasterVolume = 0.4 } }
+        local automation = _G.VolumeSlidersMMDB.automation
+        automation.presets = { preset }
+        VS.session.baselineMutes.Sound_MusicVolume = "1"
+        VS.Presets:RefreshEventState()
+
+        _G.SetCVar("Sound_EnableMusic", 0)
+        VS.Presets:TogglePreset(preset, 1)
+        assert.are.equal("0", cvars.Sound_EnableMusic)
+        assert.are.equal("0", VS.session.baselineMutes.Sound_MusicVolume)
+        assert.are.equal("0", automation.persistedBaseline.Sound_MusicVolume_Mute)
+
+        VS.Presets:TogglePreset(preset, 1)
+        _G.SetCVar("Sound_EnableMusic", 1)
+        VS.Presets:TogglePreset(preset, 1)
+        assert.are.equal("1", cvars.Sound_EnableMusic)
+        assert.are.equal("1", VS.session.baselineMutes.Sound_MusicVolume)
+        assert.are.equal("1", automation.persistedBaseline.Sound_MusicVolume_Mute)
+    end)
+
+    it("ignores delayed notifications for a preset's own volume and mute changes", function()
+        VS.session.baselineVolumes.Sound_MusicVolume = 0.7
+        VS.session.baselineMutes.Sound_MusicVolume = "1"
+        cvars.Sound_MusicVolume = "0.7"
+        EnableSync()
+
+        local preset = { volumes = { Sound_MusicVolume = 0.2 }, mutes = { Sound_MusicVolume = true } }
+        VS.Presets:TogglePreset(preset, 1)
+        assert.are.equal("0.2", cvars.Sound_MusicVolume)
+        assert.are.equal("0", cvars.Sound_EnableMusic)
+        assert.is_false(VS.session.isSettingInternal)
+        FireEvent("CVAR_UPDATE", "Sound_MusicVolume", "0.2")
+        FireEvent("CVAR_UPDATE", "Sound_EnableMusic", "0")
+
+        assert.are.equal(0.7, VS.session.baselineVolumes.Sound_MusicVolume)
+        assert.are.equal("1", VS.session.baselineMutes.Sound_MusicVolume)
+        assert.is_nil(VS.session.manualOverrides.Sound_MusicVolume)
+        VS.Presets:TogglePreset(preset, 1)
+        assert.are.equal("0.7", cvars.Sound_MusicVolume)
+        assert.are.equal("1", cvars.Sound_EnableMusic)
+    end)
+
+    it("ignores stale preset notifications after newer Blizzard changes", function()
+        EnableSync()
+        local preset = { volumes = { Sound_MusicVolume = 0.2 }, mutes = { Sound_MusicVolume = true } }
+        VS.Presets:TogglePreset(preset, 1)
+        VS.Presets:TogglePreset(preset, 1)
+
+        _G.SetCVar("Sound_MusicVolume", 0.25)
+        _G.SetCVar("Sound_EnableMusic", 0)
+        _G.SetCVar("Sound_EnableMusic", 1)
+        FireEvent("CVAR_UPDATE", "Sound_MusicVolume", "0.2")
+        FireEvent("CVAR_UPDATE", "Sound_EnableMusic", "0")
+
+        assert.are.equal(0.25, VS.session.baselineVolumes.Sound_MusicVolume)
+        assert.are.equal("1", VS.session.baselineMutes.Sound_MusicVolume)
+    end)
+
+    it("ignores CVar notifications during hardware recovery and delayed writes after it finishes", function()
+        VS.session.baselineVolumes.Sound_MasterVolume = 0.6
+        VS.session.baselineMutes.Sound_MusicVolume = "1"
+        EnableSync()
+        VS:StartHardwareRecovery(0.4, "Headset")
+        assert.is_true(VS.session.isHardwareColdBoot)
+
+        _G.SetCVar("Sound_MasterVolume", 1)
+        _G.SetCVar("Sound_EnableMusic", 0)
+        assert.are.equal(0.6, VS.session.baselineVolumes.Sound_MasterVolume)
+        assert.are.equal("1", VS.session.baselineMutes.Sound_MusicVolume)
+
+        _G.AdvanceTime(2)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal("0.4", cvars.Sound_MasterVolume)
+        FireEvent("CVAR_UPDATE", "Sound_MasterVolume", "0.4")
+        assert.are.equal(0.6, VS.session.baselineVolumes.Sound_MasterVolume)
     end)
 end)

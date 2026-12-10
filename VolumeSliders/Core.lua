@@ -85,6 +85,8 @@ VS.session = {
     activeRegistry = {},
     -- Semaphore to prevent recursive infinite loops in CVAR_UPDATE handler.
     isSettingInternal = false,
+    -- Effective values from internal writes, keyed by audio CVar for delayed notifications.
+    internalAudioCVarValues = {},
     -- Hardware restart flag to gate CVAR_UPDATE during device switches.
     isHardwareColdBoot = false,
     -- Distinguishes background System Default preset-restoration recovery from explicit device recovery.
@@ -516,12 +518,26 @@ function VS:MarkAudioCvarWrite()
     end
 end
 
+--- Writes an audio CVar without treating its notifications as user edits.
+-- @param name string The audio volume or mute CVar.
+-- @param value number|string The value to apply to the client.
+function VS:SetInternalAudioCVar(name, value)
+    local sess = self.session
+    local wasSettingInternal = sess.isSettingInternal
+    sess.isSettingInternal = true
+    SetCVar(name, value)
+    sess.internalAudioCVarValues[name] = tonumber(GetCVar(name))
+    sess.isSettingInternal = wasSettingInternal
+end
+
 --- Centralized dispatcher for synchronizing the volume baseline and manual overrides.
 -- @param channel string CVar name or Voice Chat identifier.
 -- @param value number|string New volume level (0.0-1.0) OR mute state ("0"/"1").
 -- @param isVoiceMuteToggle boolean Optional. True if this call originated from a Voice Chat mute checkbox.
 function VS:SyncBaseline(channel, value, isVoiceMuteToggle)
     local sess = self.session
+    -- A confirmed user edit supersedes the last internal write for this CVar.
+    sess.internalAudioCVarValues[channel] = nil
     local targetChannel = channel
     local isMuteCVar = false
 
@@ -652,7 +668,7 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName, restorePrese
         end
 
         sess.isSettingInternal = true
-        SetCVar("Sound_MasterVolume", target)
+        self:SetInternalAudioCVar("Sound_MasterVolume", target)
 
         -- Force UI Sync
         if self.sliders and self.sliders["Sound_MasterVolume"] then

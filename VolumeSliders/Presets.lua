@@ -28,7 +28,6 @@ local GetRealZoneText = GetRealZoneText
 local GetSubZoneText = GetSubZoneText
 local GetMinimapZoneText = GetMinimapZoneText
 local GetCVar = GetCVar
-local SetCVar = SetCVar
 local pairs = pairs
 local ipairs = ipairs
 local type = type
@@ -41,18 +40,18 @@ local math_min = math.min
 -- Module State
 -------------------------------------------------------------------------------
 
--- Frame for listening to zone transitions.
+-- Frame for listening to zone transitions and audio changes.
 local DEFAULT_AUDIO_DEBOUNCE = 0.5
 local DEFAULT_AUDIO_COOLDOWN = 3.0
 
 local presetFrame = CreateFrame("Frame")
+local monitorAudioDevices = false
 local defaultAudioRefreshPending = false
 local pendingTriggeredByIDChange = false
 local lastDefaultDeviceID = nil
 local lastDriverSignature = nil
 local suppressDefaultRefreshUntil = -1
 local defaultAudioGeneration = 0
-local presetVolumeWrites = {}
 
 local MANAGED_CVARS = {}
 if VS.DEFAULT_CVAR_ORDER then
@@ -126,11 +125,7 @@ local function SetCurrentVolume(channel, volume)
     elseif channel == "Voice_MicSensitivity" then
         C_VoiceChat.SetVADSensitivity(volume)
     else
-        SetCVar(channel, volume)
-        presetVolumeWrites[channel] = {
-            value = tonumber(GetCVar(channel)),
-            baseline = VS.session.baselineVolumes[channel],
-        }
+        VS:SetInternalAudioCVar(channel, volume)
     end
 end
 
@@ -275,7 +270,7 @@ function VS.Presets:EvaluateAllPresets()
             local currentMute = GetCVar(muteCvar)
             
             if currentMute ~= targetMuteValue then
-                SetCVar(muteCvar, targetMuteValue)
+                VS:SetInternalAudioCVar(muteCvar, targetMuteValue)
             end
         end
         
@@ -337,7 +332,7 @@ function VS.Presets:TogglePreset(preset, presetIndex)
                         db.automation = db.automation or {}
                         db.automation.persistedBaseline = db.automation.persistedBaseline or {}
                         db.automation.persistedBaseline[channel .. "_Mute"] = "1"
-                        SetCVar(muteCvar, 1)
+                        VS:SetInternalAudioCVar(muteCvar, 1)
                     end
                     if channel:find("^Voice_") then
                         db.voice = db.voice or {}
@@ -530,18 +525,16 @@ end
 
 presetFrame:SetScript("OnEvent", function(self, event, name, value)
     if event == "CVAR_UPDATE" then
-        if name == "Sound_OutputDriverName" then
+        if name == "Sound_OutputDriverName" and monitorAudioDevices then
             -- Global Resistance: Hardware switch detected from Blizzard UI or elsewhere.
             VS:StartHardwareRecovery()
         elseif MANAGED_CVARS[name] and not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot then
-            local updatedValue = tonumber(value) or 1
-            local presetWrite = presetVolumeWrites[name]
-            -- A volume notification can arrive after preset evaluation clears isSettingInternal.
-            if presetWrite and presetWrite.value == updatedValue
-                and presetWrite.baseline == VS.session.baselineVolumes[name] then
+            local updatedValue = tonumber(value)
+            -- A notification may describe a superseded value or arrive after an internal write ends.
+            if updatedValue == nil or updatedValue ~= tonumber(GetCVar(name))
+                or updatedValue == VS.session.internalAudioCVarValues[name] then
                 return
             end
-            presetVolumeWrites[name] = nil
             VS:SyncBaseline(name, updatedValue)
         end
     elseif event == "SOUND_DEVICE_UPDATE" then
@@ -712,10 +705,8 @@ function VS.Presets:RefreshEventState()
         if active then anyActiveStates = true; break end
     end
 
-    if not anyActiveStates and (not db.automation.enableTriggers or not hasZonePresets) then
-        -- Complete shutdown of zone events
-        presetFrame:UnregisterAllEvents()
-    elseif db.automation.enableTriggers then
+    local monitorZones = db.automation.enableTriggers and (hasZonePresets or anyActiveStates)
+    if monitorZones then
         -- If zone triggers are enabled, build map for presets with zones.
         for i, preset in ipairs(db.automation.presets) do
             if preset.zones and type(preset.zones) == "table" and #preset.zones > 0 then
@@ -734,21 +725,25 @@ function VS.Presets:RefreshEventState()
         presetFrame:RegisterEvent("ZONE_CHANGED")
         presetFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
         presetFrame:RegisterEvent("ZONE_CHANGED_INDOORS")
-        presetFrame:RegisterEvent("CVAR_UPDATE")
-        presetFrame:RegisterEvent("SOUND_DEVICE_UPDATE")
     else
-        -- Zone triggers disabled, unregister non-critical events
+        -- No zone monitoring is needed.
         presetFrame:UnregisterEvent("PLAYER_ENTERING_WORLD")
         presetFrame:UnregisterEvent("ZONE_CHANGED")
         presetFrame:UnregisterEvent("ZONE_CHANGED_NEW_AREA")
         presetFrame:UnregisterEvent("ZONE_CHANGED_INDOORS")
-        -- We ALWAYS keep CVAR_UPDATE if we want baseline sync from Blizzard UI
-        presetFrame:RegisterEvent("CVAR_UPDATE")
+    end
+
+    -- Blizzard volume and mute edits update the baseline even while automation is idle.
+    presetFrame:RegisterEvent("CVAR_UPDATE")
+    monitorAudioDevices = monitorZones or anyActiveStates or db.automation.followSystemDefaultAudio
+    if monitorAudioDevices then
         presetFrame:RegisterEvent("SOUND_DEVICE_UPDATE")
+    else
+        presetFrame:UnregisterEvent("SOUND_DEVICE_UPDATE")
     end
 
     if db.automation.followSystemDefaultAudio then
-        -- Keep device refresh, CVar tracking, and device recovery active even without zone triggers or presets.
+        -- Enable default-device refresh even without zone triggers or presets.
         if VS.session.lastOutputDriver == nil then
             VS.session.lastOutputDriver = GetCVar("Sound_OutputDriverName")
         end
@@ -760,8 +755,6 @@ function VS.Presets:RefreshEventState()
         end
         presetFrame:RegisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
         presetFrame:RegisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
-        presetFrame:RegisterEvent("CVAR_UPDATE")
-        presetFrame:RegisterEvent("SOUND_DEVICE_UPDATE")
     else
         defaultAudioGeneration = defaultAudioGeneration + 1
         defaultAudioRefreshPending = false
