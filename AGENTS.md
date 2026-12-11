@@ -51,10 +51,10 @@ Use [WoW validation](.agents/skills/wow-validation/SKILL.md) for a full review. 
 
 ## Git, Windows & Release Gates
 
-- Work on a `dev/*` branch. Start PR work from current `origin/master` unless the maintainer requests a stacked branch. Never commit directly to `master`.
+- Work on a `dev/*` branch based on the original repository’s current `master` unless the maintainer requests a stacked branch. Use `origin/master` in a direct clone or `upstream/master` in a [contributor fork](CONTRIBUTING.md#branch-and-pr-workflow). Never commit directly to `master`.
 - Assume Windows paths and PowerShell unless the active tool provides another shell.
 - Run git commands one at a time and inspect output before the next command.
-- Before opening a PR, verify `git log origin/master...HEAD` contains only intended commits.
+- Before opening a PR, verify `git log origin/master...HEAD` contains only intended commits (use `upstream/master...HEAD` in a fork).
 - For multi-line `gh pr create` or `gh issue comment` bodies, write to a temporary ignored markdown file and pass `--body-file`.
 - Keep secrets and ignored local files out of commits.
 - **Human merge gate:** Never merge pull requests. Only the human maintainer may merge PRs.

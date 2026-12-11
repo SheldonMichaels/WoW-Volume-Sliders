@@ -68,6 +68,8 @@ Quick-access vertical volume sliders for every WoW sound channel, right from you
 Have an idea or want to see what's planned?
 Browse the [open issues](https://github.com/SheldonMichaels/WoW-Volume-Sliders/issues) — feature requests and bug reports all live there.
 
+Want to fix a bug or add a feature? The [contributor guide](CONTRIBUTING.md) walks you or your coding assistant through setup, testing, and opening a pull request from a fork.
+
 ## Development Docs
 
 - [Contributing](CONTRIBUTING.md)

@@ -1,8 +1,5 @@
 {
     "workspace": {
-        "library": [
-            "C:/Users/Stephen/Dev/vscode-wow-api/Annotations"
-        ],
         "ignoreDir": [
             "Libs"
         ],
