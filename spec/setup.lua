@@ -403,6 +403,8 @@ _G.Sound_GameSystem_GetNumOutputDrivers = function() return 1 end
 _G.Sound_GameSystem_GetOutputDriverNameByIndex = function(index) return "System Default" end
 _G.Sound_GameSystem_RestartSoundSystem = function() end
 
+_G.SlashCmdList = {}
+
 -- C_Timer Mocking Engine
 local mockTime = 0
 local activeTickers = {}
@@ -480,6 +482,7 @@ _G.Enum = {
 _G.C_VoiceChat = {
     GetCommunicationMode = function() return _G.Enum.CommunicationMode.PushToTalk end,
     SetCommunicationMode = function(mode) end,
+    GetAvailableOutputDevices = function() return {} end,
     GetOutputVolume = function() return 1 end,
     SetOutputVolume = function(val) end,
     GetInputVolume = function() return 1 end,

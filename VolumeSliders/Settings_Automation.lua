@@ -92,10 +92,32 @@ function VS:CreateAutomationSettingsContents(parentFrame)
     end)
     VS:AddTooltip(deviceVolumesCheck, "Track and restore master volume levels independently for each hardware output device.")
 
+    local followDefaultCheck = CreateFrame("CheckButton", nil, contentFrame, "UICheckButtonTemplate")
+    followDefaultCheck:SetPoint("TOPLEFT", lfgCheck, "BOTTOMLEFT", 0, -5)
+    followDefaultCheck.text:SetFontObject("GameFontNormal")
+    followDefaultCheck.text:SetText("Follow System Default Audio")
+    followDefaultCheck:SetChecked(db.automation.followSystemDefaultAudio == true)
+
+    followDefaultCheck:SetScript("OnClick", function(self)
+        db.automation.followSystemDefaultAudio = self:GetChecked()
+        if VS.Presets and VS.Presets.RefreshEventState then
+            VS.Presets:RefreshEventState()
+        end
+        PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
+    end)
+    VS:AddTooltip(followDefaultCheck, "Set WoW's Game Sound Output to System Default to follow device changes.\n\n- Unplugging, plugging in, or disabling a device switches automatically.\n- Switching Windows default while both devices stay connected can only be detected when WoW Voice Chat is enabled (unavailable on Starter accounts).\n- If sound stays on the old device, type /vsrefresh in chat.")
+
+    local followDefaultNote = contentFrame:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    followDefaultNote:SetPoint("LEFT", followDefaultCheck.text, "RIGHT", 14, 0)
+    followDefaultNote:SetWidth(250)
+    followDefaultNote:SetJustifyH("LEFT")
+    followDefaultNote:SetTextColor(0.75, 0.75, 0.75)
+    followDefaultNote:SetText("Requires WoW Audio set to System Default in Settings")
+
     local separator1 = contentFrame:CreateTexture(nil, "ARTWORK")
     separator1:SetHeight(1)
     separator1:SetPoint("LEFT", enableCheck, "LEFT", -10, 0)
-    separator1:SetPoint("TOP", lfgCheck, "BOTTOM", 0, -10)
+    separator1:SetPoint("TOP", followDefaultCheck, "BOTTOM", 0, -10)
     separator1:SetWidth(540)
     separator1:SetColorTexture(1, 1, 1, 0.2)
 
@@ -454,72 +476,39 @@ function VS:CreateAutomationSettingsContents(parentFrame)
     -- Automation Pointer Synchronization
     ---------------------------------------------------------------------------
 
-    --- Synchronizes automation pointers (fishing/lfg) when the presets array is mutated.
-    --- @param deletedIndex number The index being removed or moved FROM.
-    --- @param insertedIndex number|nil Optional. The index being moved TO (for reordering).
-    local function ShiftAutomationIndexes(deletedIndex, insertedIndex)
-        --- @type VolumeSlidersDB
-        local db = VolumeSlidersMMDB
-        local keys = {"fishingPresetIndex", "lfgPresetIndex"}
-        for _, key in ipairs(keys) do
-            local idx = db.automation[key]
-                    if idx then
-                        if idx == deletedIndex then
-                            -- The assigned preset is the one being moved or deleted
-                            if insertedIndex then
-                                ---@cast insertedIndex integer
-                                db.automation[key --[[@as string]]] = insertedIndex
-                            else
-                                db.automation[key --[[@as string]]] = nil
-                            end
-                        elseif not insertedIndex then
-                            -- Pure deletion: Shift down all items above the deleted hole
-                            if idx > deletedIndex then
-                                db.automation[key --[[@as string]]] = idx - 1
-                            end
-                        else
-                            -- Reordering: A preset was moved from deletedIndex to insertedIndex.
-                            -- Everyone in between shifts relative to the direction of travel.
-                            if deletedIndex < insertedIndex then
-                                -- Moved from top to bottom. Elements in (deletedIndex, insertedIndex] move UP
-                                if idx > deletedIndex and idx <= insertedIndex then
-                                    db.automation[key --[[@as string]]] = idx - 1
-                                end
-                            elseif deletedIndex > insertedIndex then
-                                -- Moved from bottom to top. Elements in [insertedIndex, deletedIndex) move DOWN
-                                if idx >= insertedIndex and idx < deletedIndex then
-                                    db.automation[key --[[@as string]]] = idx + 1
-                                end
-                            end
-                        end
-                    end
+    --- Remaps preset references after an insertion, deletion, or move.
+    --- @param sourceIndex integer? The old slot, or nil when inserting a new preset.
+    --- @param destinationIndex integer? The final slot, or nil when deleting a preset.
+    local function ShiftAutomationIndexes(sourceIndex, destinationIndex)
+        if sourceIndex == destinationIndex then return end
+
+        -- Model the list edit as removing the old slot, then inserting at the final slot.
+        local function ShiftIndex(index)
+            if sourceIndex then
+                if index == sourceIndex then return destinationIndex end
+                if index > sourceIndex then index = index - 1 end
+            end
+            if destinationIndex and index >= destinationIndex then
+                index = index + 1
+            end
+            return index
+        end
+
+        for _, key in ipairs({"fishingPresetIndex", "lfgPresetIndex"}) do
+            local index = db.automation[key]
+            if index then
+                db.automation[key --[[@as string]]] = ShiftIndex(index)
+            end
         end
 
         if db.minimap and db.minimap.mouseActions then
             for _, action in ipairs(db.minimap.mouseActions) do
-                if action.effect == "TOGGLE_PRESET" and action.stringTarget then
-                    local idx = tonumber(action.stringTarget)
-                    if idx then
-                        if idx == deletedIndex then
-                            if insertedIndex then
-                                action.stringTarget = tostring(insertedIndex)
-                            else
-                                action.stringTarget = nil
-                            end
-                        elseif not insertedIndex then
-                            if idx > deletedIndex then
-                                action.stringTarget = tostring(idx - 1)
-                            end
-                        else
-                            if deletedIndex < insertedIndex then
-                                if idx > deletedIndex and idx <= insertedIndex then
-                                    action.stringTarget = tostring(idx - 1)
-                                end
-                            elseif deletedIndex > insertedIndex then
-                                if idx >= insertedIndex and idx < deletedIndex then
-                                    action.stringTarget = tostring(idx + 1)
-                                end
-                            end
+                if action.effect == "TOGGLE_PRESET" then
+                    local index = tonumber(action.stringTarget)
+                    if index then
+                        local shiftedIndex = ShiftIndex(index)
+                        if shiftedIndex ~= index then
+                            action.stringTarget = shiftedIndex and tostring(shiftedIndex)
                         end
                     end
                 end
@@ -528,55 +517,27 @@ function VS:CreateAutomationSettingsContents(parentFrame)
 
         local function ShiftMap(map)
             if not map then return end
-            if not insertedIndex then
-                map[deletedIndex] = nil
-                local newMap = {}
-                for k, v in pairs(map) do
-                    if k > deletedIndex then
-                        newMap[k - 1] = v
-                    elseif k < deletedIndex then
-                        newMap[k] = v
-                    end
+
+            local shifted = {}
+            for key, value in pairs(map) do
+                local index = tonumber(key)
+                local shiftedIndex = key
+                if index then shiftedIndex = ShiftIndex(index) end
+                -- Older saved activations can use string keys. Prefer a numeric key when both exist.
+                if shiftedIndex ~= nil and (key == index or shifted[shiftedIndex] == nil) then
+                    shifted[shiftedIndex] = value
                 end
-                wipe(map)
-                for k, v in pairs(newMap) do map[k] = v end
-            else
-                local movedItem = map[deletedIndex]
-                map[deletedIndex] = nil
-                local newMap = {}
-                for k, v in pairs(map) do
-                    if deletedIndex < insertedIndex then
-                        if k > deletedIndex and k <= insertedIndex then
-                            newMap[k - 1] = v
-                        else
-                            newMap[k] = v
-                        end
-                    elseif deletedIndex > insertedIndex then
-                        if k >= insertedIndex and k < deletedIndex then
-                            newMap[k + 1] = v
-                        else
-                            newMap[k] = v
-                        end
-                    end
-                end
-                if movedItem ~= nil then
-                    newMap[insertedIndex] = movedItem
-                end
-                wipe(map)
-                for k, v in pairs(newMap) do map[k] = v end
             end
+            wipe(map)
+            for index, value in pairs(shifted) do map[index] = value end
         end
 
         local sess = VS.session
         if sess then
-            if sess.activeRegistry then
-                ShiftMap(sess.activeRegistry["manual"])
-            end
+            ShiftMap(sess.activeRegistry and sess.activeRegistry.manual)
             ShiftMap(sess.manualActivationTimes)
         end
-        if db.automation then
-            ShiftMap(db.automation.activeManualPresets)
-        end
+        ShiftMap(db.automation.activeManualPresets)
     end
 
     ---------------------------------------------------------------------------
@@ -655,8 +616,9 @@ function VS:CreateAutomationSettingsContents(parentFrame)
             for k,v in pairs(preset.modes or {}) do VS.PresetWorkingState.modes[k] = v end
         end
 
-        -- Fill in any missing channels with the current CVar values so the sliders don't default to 100% incorrectly
-        for channelKey, _ in pairs(VolumeSlidersMMDB.channels) do
+        -- Seed only the editor's sliders. The copy above preserves other saved channels.
+        for _, channel in ipairs(channels) do
+            local channelKey = channel.key
             if VS.PresetWorkingState.volumes[channelKey] == nil then
                 VS.PresetWorkingState.volumes[channelKey] = tonumber(GetCVar(channelKey)) or 1
             end
@@ -747,7 +709,10 @@ function VS:CreateAutomationSettingsContents(parentFrame)
         VS.PresetWorkingState.zones = ParseZones(inputZones:GetText())
         VS.PresetWorkingState.showInDropdown = showDropdownCheck:GetChecked()
 
-        local desiredIndex = tonumber(inputListOrder:GetText()) or (#db.automation.presets + 1)
+        local presets = db.automation.presets
+        local lastIndex = #presets + (currentSelectedIndex and 0 or 1)
+        local desiredIndex = math.floor(tonumber(inputListOrder:GetText()) or lastIndex)
+        desiredIndex = math.max(1, math.min(desiredIndex, lastIndex))
 
         -- Serialize to DB
         local newObj = {
@@ -765,16 +730,23 @@ function VS:CreateAutomationSettingsContents(parentFrame)
         for k,v in pairs(VS.PresetWorkingState.mutes or {}) do newObj.mutes[k] = v end
         for k,v in pairs(VS.PresetWorkingState.modes or {}) do newObj.modes[k] = v end
 
+        ShiftAutomationIndexes(currentSelectedIndex, desiredIndex)
         if currentSelectedIndex then
-            ShiftAutomationIndexes(currentSelectedIndex, desiredIndex)
-            table.remove(db.automation.presets, currentSelectedIndex)
+            table.remove(presets, currentSelectedIndex)
+        end
+        table.insert(presets, desiredIndex, newObj)
+
+        -- Replace the active definition before the preset stack re-evaluates.
+        local sess = VS.session
+        local manual = sess and sess.activeRegistry and sess.activeRegistry.manual
+        if currentSelectedIndex and manual and manual[desiredIndex] then
+            manual[desiredIndex] = newObj
+            sess.presetRegistryVersion = (sess.presetRegistryVersion or 0) + 1
         end
 
-        -- Insert into array at the new desired position and shift boundaries
-        desiredIndex = math.max(1, math.min(desiredIndex, #db.automation.presets + 1))
-        table.insert(db.automation.presets, desiredIndex, newObj)
         currentSelectedIndex = desiredIndex
         VS.PresetWorkingState.index = currentSelectedIndex
+        inputListOrder:SetText(tostring(desiredIndex))
 
         RefreshDropdown()
         if VS.Presets and VS.Presets.RefreshEventState then

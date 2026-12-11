@@ -1,4 +1,16 @@
-# Changelog (v3.12.1)
+# Changelog (v3.13.0)
+
+## v3.13.0 — 2026-12-10
+
+### Added
+- **Follow System Default Audio**: Added an opt-in setting under **Automation** that keeps WoW’s sound aligned with your Windows default output when **Game Sound Output** is set to **System Default**. Switching devices, plugging or unplugging audio gear, or quickly switching back and forth between connected devices now refreshes game audio automatically while keeping your active presets and mutes intact.
+- **Manual Audio Refresh (`/vsrefresh`)**: Added the `/vsrefresh` chat command to immediately route game sound to your current system default output if WoW stays on an old device.
+- **WoW Retail 12.1.7 Support**: Added compatibility for Retail patch `12.1.7`.
+
+### Fixed
+- **Audio Recovery & Loop Protection**: Prevented sound-restart echo loops, restored saved per-device volumes when switching outputs in Blizzard’s settings, and protected manual volume and mute edits even when WoW temporarily loses its device list or adjusts audio settings during recovery.
+- **Presets & Baselines**: Fixed preset saving, editing, and deletion index handling; preserved manual preset priority order and off-states across logins; prevented delayed audio notifications from overwriting baseline volumes or mutes; and fixed voice slider defaults in the preset editor.
+- **Popup & Minimap Controls**: Fixed popup window positioning, zone trigger shortcuts on the minimap tooltip, voice slider baselines, and minimap volume controls.
 
 ## v3.12.1 — 2026-11-27
 

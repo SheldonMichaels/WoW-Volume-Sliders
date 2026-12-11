@@ -520,22 +520,28 @@ function VS:CreateOptionsFrame()
     VS.sliders["Sound_PingVolume"] = pingsSlider
 
     -- Voice Chat Volume
-    local voiceChatSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceChat", "Voice", C_VoiceChat.GetOutputVolume, C_VoiceChat.SetOutputVolume, false, "Voice Chat Output Volume", "Voice_ChatVolume")
+    local voiceChatSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceChat", "Voice", C_VoiceChat.GetOutputVolume, C_VoiceChat.SetOutputVolume, false, "Voice Chat Output Volume", "Voice_ChatVolume", true)
     voiceChatSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 8 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_ChatVolume"] = voiceChatSlider
 
     -- Voice Chat Ducking (Inverted: Game value is ducking 0-1 scale. UI value is 'ducking strength%')
-    local duckingSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceDucking", "Voice BG", function() return C_VoiceChat.GetMasterVolumeScale() * 100 end, function(val) C_VoiceChat.SetMasterVolumeScale(val / 100) end, true, "Voice Chat Ducking\nLow = Game sound mutes entirely when players speak.\nHigh = Game sound ignores speaking players.", nil)
+    local function GetDuckingPercent()
+        local scale = C_VoiceChat.GetMasterVolumeScale()
+        return scale and scale * 100
+    end
+    local duckingSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderVoiceDucking", "Voice BG",
+        GetDuckingPercent, function(val) C_VoiceChat.SetMasterVolumeScale(val / 100) end, true,
+        "Voice Chat Ducking\nHigher values reduce game audio more while players speak.", "Voice_ChatDucking")
     duckingSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 9 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_ChatDucking"] = duckingSlider
 
     -- Microphone Volume
-    local micVolSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicVolume", "Mic Vol", C_VoiceChat.GetInputVolume, C_VoiceChat.SetInputVolume, false, "Microphone Input Volume", "Voice_MicVolume")
+    local micVolSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicVolume", "Mic Vol", C_VoiceChat.GetInputVolume, C_VoiceChat.SetInputVolume, false, "Microphone Input Volume", "Voice_MicVolume", true)
     micVolSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 10 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_MicVolume"] = micVolSlider
 
     -- Microphone Sensitivity (Inverted)
-    local micSensSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicSensitivity", "Mic Sens", C_VoiceChat.GetVADSensitivity, C_VoiceChat.SetVADSensitivity, true, "Microphone Activation Sensitivity", nil)
+    local micSensSlider = VS:CreateVoiceSlider(VS.contentFrame, "VolumeSlidersSliderMicSensitivity", "Mic Sens", C_VoiceChat.GetVADSensitivity, C_VoiceChat.SetVADSensitivity, true, "Microphone Activation Sensitivity", "Voice_MicSensitivity")
     micSensSlider:SetPoint("TOPLEFT", VS.contentFrame, "TOPLEFT", startX + (VS.SLIDER_COLUMN_WIDTH + spacing) * 11 + (VS.SLIDER_COLUMN_WIDTH / 2) - 8, startY)
     VS.sliders["Voice_MicSensitivity"] = micSensSlider
 
@@ -591,6 +597,7 @@ function VS:CreateOptionsFrame()
     -- "Sound at Character" checkbox â€” toggles whether the listener position
     -- is at the player's character or at the camera.
     VS.characterCheckbox = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckChar", "Sound at Character", function(checked)
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         if checked then
             SetCVar("Sound_ListenerAtCharacter", 1)
         else
@@ -604,6 +611,7 @@ function VS:CreateOptionsFrame()
     AddTooltip(VS.characterCheckbox, "Toggle whether 3D sound is positioned at your character or at the camera.")
 
     VS.backgroundCheckbox = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckBG", "Sound in Background", function(checked)
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         if checked then
             SetCVar("Sound_EnableSoundWhenGameIsInBG", 1)
         else
@@ -617,6 +625,7 @@ function VS:CreateOptionsFrame()
     AddTooltip(VS.backgroundCheckbox, "Continue playing audio even when the game is minimized or not the active window.")
 
     VS.emoteSoundsCheckbox = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckEmote", "Emote Sounds", function(checked)
+        if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
         if checked then
             SetCVar("Sound_EnableEmoteSounds", 1)
         else
@@ -728,6 +737,52 @@ function VS:CreateOptionsFrame()
         dropdown.text:SetText(currentName)
     end
     dropdown.RefreshText = RefreshDropdownText
+
+    --- UI locking for the Master slider during hardware restarts.
+    -- Defined on VS for global access by Core.lua during both manual and automatic recovery.
+    function VS:SetMasterSliderLocked(isLocked)
+        local slider = self.sliders and self.sliders["Sound_MasterVolume"]
+        if not slider or (not isLocked and not slider.isSwitching) then return end
+
+        if isLocked then
+            slider.isSwitching = true
+            slider:EnableMouse(false)
+            slider.upBtn:EnableMouse(false)
+            slider.downBtn:EnableMouse(false)
+            -- Dim the visual elements
+            slider.thumb:SetDesaturated(true)
+            slider.thumb:SetAlpha(0.4)
+            slider.trackTop:SetAlpha(0.3)
+            slider.trackMiddle:SetAlpha(0.3)
+            slider.trackBottom:SetAlpha(0.3)
+            slider.upTex:SetDesaturated(true)
+            slider.upTex:SetAlpha(0.4)
+            slider.downTex:SetDesaturated(true)
+            slider.downTex:SetAlpha(0.4)
+            -- Show switching indicator
+            slider.valueText:SetText("|cff888888Switching...|r")
+        else
+            slider.isSwitching = false
+            slider:EnableMouse(true)
+            slider.upBtn:EnableMouse(true)
+            slider.downBtn:EnableMouse(true)
+            -- Restore visuals (UpdateAppearance will fix styles)
+            slider.thumb:SetDesaturated(false)
+            slider.thumb:SetAlpha(1)
+            slider.trackTop:SetAlpha(1)
+            slider.trackMiddle:SetAlpha(1)
+            slider.trackBottom:SetAlpha(1)
+            slider.upTex:SetDesaturated(false)
+            slider.upTex:SetAlpha(1)
+            slider.downTex:SetDesaturated(false)
+            slider.downTex:SetAlpha(1)
+            -- Apply the correct appearance style (knob/arrow style) and restore value text
+            self:UpdateAppearance()
+            if slider.RefreshValue then
+                slider:RefreshValue()
+            end
+        end
+    end
 
     -- OnClick: toggle the dropdown list and populate it with available
     -- output devices from the sound system.
@@ -842,54 +897,6 @@ function VS:CreateOptionsFrame()
                     local targetVol = currentMaster
                     if db.automation.enableDeviceVolumes then
                         targetVol = tonumber(db.hardware.deviceVolumes[name]) or currentMaster
-                    end
-
-                    ---------------------------------------------------------
-                    -- Visual Disable: dim the Master slider during recovery
-                    ---------------------------------------------------------
-                    local masterSlider = VS.sliders and VS.sliders["Sound_MasterVolume"]
-
-                    --- UI locking for the Master slider during hardware restarts.
-                    -- Defined locally here but attached to VS for global access by Core.lua.
-                    function VS:SetMasterSliderLocked(isLocked)
-                        local slider = self.sliders and self.sliders["Sound_MasterVolume"]
-                        if not slider then return end
-
-                        if isLocked then
-                            slider.isSwitching = true
-                            slider:EnableMouse(false)
-                            slider.upBtn:EnableMouse(false)
-                            slider.downBtn:EnableMouse(false)
-                            -- Dim the visual elements
-                            slider.thumb:SetDesaturated(true)
-                            slider.thumb:SetAlpha(0.4)
-                            slider.trackTop:SetAlpha(0.3)
-                            slider.trackMiddle:SetAlpha(0.3)
-                            slider.trackBottom:SetAlpha(0.3)
-                            slider.upTex:SetDesaturated(true)
-                            slider.upTex:SetAlpha(0.4)
-                            slider.downTex:SetDesaturated(true)
-                            slider.downTex:SetAlpha(0.4)
-                            -- Show switching indicator
-                            slider.valueText:SetText("|cff888888Switching...|r")
-                        else
-                            slider.isSwitching = false
-                            slider:EnableMouse(true)
-                            slider.upBtn:EnableMouse(true)
-                            slider.downBtn:EnableMouse(true)
-                            -- Restore visuals (UpdateAppearance will fix styles)
-                            slider.thumb:SetDesaturated(false)
-                            slider.thumb:SetAlpha(1)
-                            slider.trackTop:SetAlpha(1)
-                            slider.trackMiddle:SetAlpha(1)
-                            slider.trackBottom:SetAlpha(1)
-                            slider.upTex:SetDesaturated(false)
-                            slider.upTex:SetAlpha(1)
-                            slider.downTex:SetDesaturated(false)
-                            slider.downTex:SetAlpha(1)
-                            -- Apply the correct appearance style (knob/arrow style)
-                            self:UpdateAppearance()
-                        end
                     end
 
                     -- Lock the UI visually
@@ -1127,11 +1134,10 @@ function VS:Reposition()
     end
 
     local frame = VS.brokerFrame
-    if not frame then return end
-
-    local showBelow = select(2, frame:GetCenter()) > UIParent:GetHeight()/2
-
-    if showBelow then
+    local centerY = frame and select(2, frame:GetCenter())
+    if not centerY then
+        VS.container:SetPoint("CENTER", UIParent, "CENTER")
+    elseif centerY > UIParent:GetHeight()/2 then
         VS.container:SetPoint("TOP", frame, "BOTTOM", 0, 0)
     else
         VS.container:SetPoint("BOTTOM", frame, "TOP", 0, 0)

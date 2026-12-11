@@ -2,7 +2,7 @@
 
 Quick-access vertical volume sliders for every WoW sound channel, right from your minimap.
 
-![WoW Retail](https://img.shields.io/badge/WoW%20Retail-12.1.5-blue)
+![WoW Retail](https://img.shields.io/badge/WoW%20Retail-12.1.7-blue)
 ![WoW Forever](https://img.shields.io/badge/WoW%20Forever-1.60.1-blue)
 ![License](https://img.shields.io/badge/license-All%20Rights%20Reserved-lightgrey)
 
@@ -41,6 +41,7 @@ Quick-access vertical volume sliders for every WoW sound channel, right from you
 ### Sliders & Sound Control
 - **12 vertical volume sliders** covering Master, Effects, Music, Ambience, Dialog, Warnings, Gameplay, Pings, Voice Chat, Voice Ducking, Mic Volume, and Mic Sensitivity — each with per-channel mute toggles and stepper arrows that snap to the nearest 5 %.
 - **Output device selector** with automatic per-device volume memory, plus a one-click Positional Audio toggle ("Sound at Character").
+- **Follow System Default Audio** under Automation follows device changes WoW reports when Game Sound Output is set to **System Default**. If sound stays on the old speakers or headset, type `/vsrefresh` in chat.
 
 ### Minimap Integration
 - **Two icon styles** — classic ringed button or a minimalist speaker that auto-fades when idle.

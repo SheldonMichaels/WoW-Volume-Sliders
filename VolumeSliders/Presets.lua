@@ -9,8 +9,7 @@
 -- 1. O(1) Lookup: Zones are mapped to preset IDs in a hash table for speed.
 -- 2. Priority Stack: Overlapping presets (e.g. Zone + Fishing) are sorted
 --    by user-defined priority before application.
--- 3. Snapshotted Toggles: Manual presets record CVars before applying,
---    allowing for a perfect "undo" toggle.
+-- 3. Manual Preset Stack: Toggling off reveals the remaining presets and baseline.
 --
 -- Author: Sheldon Michaels
 -- License: All Rights Reserved (Non-commercial use permitted)
@@ -28,7 +27,6 @@ local GetRealZoneText = GetRealZoneText
 local GetSubZoneText = GetSubZoneText
 local GetMinimapZoneText = GetMinimapZoneText
 local GetCVar = GetCVar
-local SetCVar = SetCVar
 local pairs = pairs
 local ipairs = ipairs
 local type = type
@@ -36,19 +34,54 @@ local table_sort = table.sort
 local string_lower = string.lower
 local math_max = math.max
 local math_min = math.min
+local math_abs = math.abs
 
 -------------------------------------------------------------------------------
 -- Module State
 -------------------------------------------------------------------------------
 
--- Frame for listening to zone transitions.
+-- Frame for listening to zone transitions and audio changes.
+local DEFAULT_AUDIO_DEBOUNCE = 0.5
+local DEFAULT_AUDIO_ECHO_SUPPRESSION = 0.75
+local AMBIGUOUS_RESTART_WINDOW = 8.0
+local AMBIGUOUS_RESTART_LIMIT = 2
+local AMBIGUOUS_LOCKOUT_DURATION = 6.0
+-- An ID change can revert before debounce. Confirmed hardware changes and
+-- explicit requests must still run when the voice device list disappears.
+local refreshPriority = { event = 1, id = 2, hardware = 3, manual = 4 }
+
 local presetFrame = CreateFrame("Frame")
+local monitorAudioDevices = false
+local pendingRefreshReason
+local defaultDeviceTicker
+local lastDefaultDeviceID = nil
+local lastDriverSignature = nil
+local suppressDefaultRefreshUntil = -1
+local ambiguousRestartTimes = {}
+local ambiguousLockoutUntil = -1
+local driverCheckDeadline
+local defaultAudioGeneration = 0
+
+local MANAGED_CVARS = {}
+if VS.DEFAULT_CVAR_ORDER then
+    for _, channel in ipairs(VS.DEFAULT_CVAR_ORDER) do
+        if not channel:find("^Voice_") then
+            MANAGED_CVARS[channel] = true
+        end
+    end
+end
+if VS.CHANNEL_MUTE_CVAR then
+    for _, muteCvar in pairs(VS.CHANNEL_MUTE_CVAR) do
+        MANAGED_CVARS[muteCvar] = true
+    end
+end
 
 -- Lookup table for O(1) matching: activeZones[lowerZoneName] = {presetIndex1, presetIndex2, ...}
 local activeZones = {}
 -- Track active automation states (e.g., "fishing", "lfg").
 -- These are set externally by Fishing.lua and LFGQueue.lua.
 local activeStates = {}
+local lastEvaluationHadActivePresets = false
 
 -- Tracks manually toggled presets for the current session.
 -- Registry Structure: VS.session.activeRegistry[type][id] = presetObject
@@ -101,7 +134,7 @@ local function SetCurrentVolume(channel, volume)
     elseif channel == "Voice_MicSensitivity" then
         C_VoiceChat.SetVADSensitivity(volume)
     else
-        SetCVar(channel, volume)
+        VS:SetInternalAudioCVar(channel, volume)
     end
 end
 
@@ -156,6 +189,7 @@ function VS.Presets:EvaluateAllPresets()
         end
         if anyActive then break end
     end
+    lastEvaluationHadActivePresets = anyActive
 
     if not anyActive then
         for k in pairs(sess.manualOverrides) do sess.manualOverrides[k] = nil end
@@ -202,16 +236,14 @@ function VS.Presets:EvaluateAllPresets()
         table.insert(presetsToApply, wrapper)
     end
 
-    -- 3. Layer volumes over baseline (Respecting Manual Overrides)
-    local activeMutes = {} -- channel => true
+    -- 3. Layer volumes and mutes independently over baseline.
     for _, wrapper in ipairs(presetsToApply) do
         local preset = wrapper.preset
         local isTransient = (wrapper.type == "fishing" or wrapper.type == "lfg")
         for channel, presetVal in pairs(preset.volumes) do
-            -- A preset applies ONLY if the user hasn't moved that slider manually during this session.
-            -- Rule 4 Transient Punch-Through: fishing and lfg bypass manualOverrides.
-            if not sess.manualOverrides[channel] or isTransient then
-                if not preset.ignored or not preset.ignored[channel] then
+            if not preset.ignored or not preset.ignored[channel] then
+                -- Rule 4: Fishing and LFG bypass slider overrides.
+                if not sess.manualOverrides[channel] or isTransient then
                     local mode = preset.modes and preset.modes[channel] or "absolute"
                     local currentVal = targetState[channel]
 
@@ -223,10 +255,13 @@ function VS.Presets:EvaluateAllPresets()
                         -- Default: absolute overwrite
                         targetState[channel] = presetVal
                     end
+                end
 
-                    if preset.mutes and preset.mutes[channel] then
-                        activeMutes[channel] = true
-                    end
+                if preset.mutes and preset.mutes[channel] then
+                    targetMutes[channel] = "0"
+                elseif wrapper.type == "manual" then
+                    -- Rule 1: Clear lower preset mutes while respecting any user mute set since the toggle.
+                    targetMutes[channel] = sess.baselineMutes[channel] or "1"
                 end
             end
         end
@@ -240,12 +275,11 @@ function VS.Presets:EvaluateAllPresets()
         -- Handle Muting (CVars only, Voice is handled via Soft-Mute in UI/DB)
         local muteCvar = VS.CHANNEL_MUTE_CVAR[channel]
         if muteCvar then
-            local shouldMute = activeMutes[channel]
-            local targetMuteValue = shouldMute and "0" or targetMutes[channel]
+            local targetMuteValue = targetMutes[channel]
             local currentMute = GetCVar(muteCvar)
             
             if currentMute ~= targetMuteValue then
-                SetCVar(muteCvar, targetMuteValue)
+                VS:SetInternalAudioCVar(muteCvar, targetMuteValue)
             end
         end
         
@@ -257,7 +291,7 @@ function VS.Presets:EvaluateAllPresets()
             end
         end
 
-        if current ~= finalVol then
+        if math_abs(current - finalVol) > 1e-4 then
             SetCurrentVolume(channel, finalVol)
         end
         
@@ -289,7 +323,12 @@ function VS.Presets:TogglePreset(preset, presetIndex)
         self:RegisterActivePreset("manual", presetIndex, nil)
         sess.manualActivationTimes[presetIndex] = nil
         if db.automation.activeManualPresets then
-            db.automation.activeManualPresets[presetIndex] = nil
+            -- Login accepts legacy string indices as well as numeric indices.
+            for savedIndex in pairs(db.automation.activeManualPresets) do
+                if tonumber(savedIndex) == presetIndex then
+                    db.automation.activeManualPresets[savedIndex] = nil
+                end
+            end
         end
         return false
     else
@@ -307,7 +346,6 @@ function VS.Presets:TogglePreset(preset, presetIndex)
                         db.automation = db.automation or {}
                         db.automation.persistedBaseline = db.automation.persistedBaseline or {}
                         db.automation.persistedBaseline[channel .. "_Mute"] = "1"
-                        SetCVar(muteCvar, 1)
                     end
                     if channel:find("^Voice_") then
                         db.voice = db.voice or {}
@@ -317,10 +355,14 @@ function VS.Presets:TogglePreset(preset, presetIndex)
             end
         end
 
-        local now = GetTime()
-        sess.manualActivationTimes[presetIndex] = now
+        -- GetTime can be lower after a reboot or identical for two clicks in one frame.
+        local activationTime = GetTime()
+        for _, activeTime in pairs(sess.manualActivationTimes) do
+            activationTime = math_max(activationTime, activeTime + 0.001)
+        end
+        sess.manualActivationTimes[presetIndex] = activationTime
         db.automation.activeManualPresets = db.automation.activeManualPresets or {}
-        db.automation.activeManualPresets[presetIndex] = now
+        db.automation.activeManualPresets[presetIndex] = activationTime
 
         self:RegisterActivePreset("manual", presetIndex, preset)
         return true
@@ -331,7 +373,9 @@ end
 -- Matches current location and active states to the registry.
 local function OnPresetEvent()
     local db = VolumeSlidersMMDB
-    if not db.automation.presets or #db.automation.presets == 0 then return end
+    local presets = db.automation.presets
+    -- Deleting the final preset still requires an evaluation to restore the baseline.
+    if not presets or (#presets == 0 and not lastEvaluationHadActivePresets) then return end
     
     -- Clear current zone/auto registration in session to recalculate
     local sess = VS.session
@@ -358,8 +402,8 @@ local function OnPresetEvent()
                 local ids = activeZones[zoneStr]
                 if ids then
                     for _, id in ipairs(ids) do
-                        if db.automation.presets[id] then
-                            sess.activeRegistry["zone"][id] = db.automation.presets[id]
+                        if presets[id] then
+                            sess.activeRegistry["zone"][id] = presets[id]
                         end
                     end
                 end
@@ -384,38 +428,246 @@ local function OnPresetEvent()
     -- 3. Check Fishing Automation
     if db.automation.enableFishingVolume and activeStates["fishing"] then
         local fIdx = db.automation.fishingPresetIndex
-        if db.automation.presets[fIdx] then
-            sess.activeRegistry["fishing"][fIdx] = db.automation.presets[fIdx]
+        if presets[fIdx] then
+            sess.activeRegistry["fishing"][fIdx] = presets[fIdx]
         end
     end
 
     -- 4. Check LFG Automation
     if db.automation.enableLfgVolume and activeStates["lfg"] then
         local lIdx = db.automation.lfgPresetIndex
-        if db.automation.presets[lIdx] then
-            sess.activeRegistry["lfg"][lIdx] = db.automation.presets[lIdx]
+        if presets[lIdx] then
+            sess.activeRegistry["lfg"][lIdx] = presets[lIdx]
         end
     end
 
+    -- Invalidate the label cache before evaluation refreshes the popup.
+    sess.presetRegistryVersion = (sess.presetRegistryVersion or 0) + 1
     VS.Presets:EvaluateAllPresets()
+end
+
+local function CanRefreshDefaultAudio()
+    return VolumeSlidersMMDB.automation.followSystemDefaultAudio == true
+        and GetCVar("Sound_OutputDriverIndex") == "0"
+end
+
+--- Returns the active OS default output device ID reported by Voice Chat, or nil if unavailable.
+local function GetSystemDefaultOutputDeviceID()
+    if not C_VoiceChat or not C_VoiceChat.GetAvailableOutputDevices then
+        return nil
+    end
+
+    local devices = C_VoiceChat.GetAvailableOutputDevices()
+    if type(devices) ~= "table" then
+        return nil
+    end
+
+    for _, device in ipairs(devices) do
+        if type(device) == "table" and device.isSystemDefault and device.deviceID ~= nil and device.deviceID ~= "" then
+            return device.deviceID
+        end
+    end
+
+    return nil
+end
+
+--- Builds a snapshot string of WoW's output driver list to detect added/removed audio devices.
+local function GetOutputDriverSignature()
+    if not Sound_GameSystem_GetNumOutputDrivers or not Sound_GameSystem_GetOutputDriverNameByIndex then
+        return nil
+    end
+
+    local count = Sound_GameSystem_GetNumOutputDrivers() or 0
+    local names = {}
+    for i = 0, count - 1 do
+        names[#names + 1] = tostring(Sound_GameSystem_GetOutputDriverNameByIndex(i) or "")
+    end
+    return table.concat(names, "\n")
+end
+
+local function PruneAmbiguousRestarts(now)
+    local cutoff = now - AMBIGUOUS_RESTART_WINDOW
+    local writeIdx = 1
+    for i = 1, #ambiguousRestartTimes do
+        if ambiguousRestartTimes[i] >= cutoff then
+            ambiguousRestartTimes[writeIdx] = ambiguousRestartTimes[i]
+            writeIdx = writeIdx + 1
+        end
+    end
+    for i = writeIdx, #ambiguousRestartTimes do
+        ambiguousRestartTimes[i] = nil
+    end
+end
+
+local function CanAllowAmbiguousRefresh(now)
+    if now < ambiguousLockoutUntil then
+        return false
+    end
+    PruneAmbiguousRestarts(now)
+    if #ambiguousRestartTimes >= AMBIGUOUS_RESTART_LIMIT then
+        ambiguousLockoutUntil = now + AMBIGUOUS_LOCKOUT_DURATION
+        for i = 1, #ambiguousRestartTimes do
+            ambiguousRestartTimes[i] = nil
+        end
+        return false
+    end
+    return true
+end
+
+local function RefreshDefaultAudio(generation)
+    if generation ~= defaultAudioGeneration then return end
+
+    if not CanRefreshDefaultAudio() then
+        pendingRefreshReason = nil
+        return
+    end
+
+    local currentDefaultID = GetSystemDefaultOutputDeviceID()
+    -- An ID-only request needs a changed device that is still visible after debounce.
+    if pendingRefreshReason == "id" and (not currentDefaultID or currentDefaultID == lastDefaultDeviceID) then
+        pendingRefreshReason = nil
+        return
+    end
+
+    -- Let a cinematic or an existing device recovery finish before restarting audio.
+    if (_G.CinematicFrame and _G.CinematicFrame:IsShown())
+        or (_G.MovieFrame and _G.MovieFrame:IsShown())
+        or VS.session.isHardwareColdBoot then
+        C_Timer.After(DEFAULT_AUDIO_DEBOUNCE, function() RefreshDefaultAudio(generation) end)
+        return
+    end
+
+    local now = GetTime()
+    if pendingRefreshReason == "event" then
+        if not CanAllowAmbiguousRefresh(now) then
+            pendingRefreshReason = nil
+            return
+        end
+        ambiguousRestartTimes[#ambiguousRestartTimes + 1] = now
+    end
+
+    -- Record state and start the immediate echo-suppression window before restarting so
+    -- synchronous or near-immediate echoes from Sound_GameSystem_RestartSoundSystem() do not loop.
+    lastDefaultDeviceID = currentDefaultID
+    lastDriverSignature = GetOutputDriverSignature()
+    suppressDefaultRefreshUntil = now + DEFAULT_AUDIO_ECHO_SUPPRESSION
+    pendingRefreshReason = nil
+
+    -- Protect baseline volumes before the restart can emit CVar updates.
+    VS:StartHardwareRecovery(nil, nil, true)
+    Sound_GameSystem_RestartSoundSystem()
+end
+
+local function ScheduleDefaultAudioRefresh(reason)
+    if not CanRefreshDefaultAudio() then
+        return
+    end
+    if pendingRefreshReason then
+        if refreshPriority[reason] > refreshPriority[pendingRefreshReason] then
+            pendingRefreshReason = reason
+        end
+        return
+    end
+    if reason == "event" and not CanAllowAmbiguousRefresh(GetTime()) then
+        return
+    end
+    local generation = defaultAudioGeneration
+    pendingRefreshReason = reason
+    C_Timer.After(DEFAULT_AUDIO_DEBOUNCE, function() RefreshDefaultAudio(generation) end)
+end
+
+--- Detects a changed default device ID even when no device event accompanies it.
+-- Keep the last usable reading across gaps until a restart or explicit device selection.
+local function CheckDefaultDeviceID()
+    if not CanRefreshDefaultAudio() then
+        lastDefaultDeviceID = nil
+        return
+    end
+    local deviceID = GetSystemDefaultOutputDeviceID()
+    if not deviceID then return end
+    if lastDefaultDeviceID and deviceID ~= lastDefaultDeviceID then
+        ScheduleDefaultAudioRefresh("id")
+    else
+        lastDefaultDeviceID = deviceID
+    end
+end
+
+--- Requests the same guarded audio recovery when WoW cannot identify a default change.
+function VS.Presets:RequestDefaultAudioRefresh()
+    if not CanRefreshDefaultAudio() then
+        print("Volume Sliders: Select System Default in WoW audio settings and enable Follow System Default Audio under Automation.")
+        return
+    end
+    ScheduleDefaultAudioRefresh("manual")
+end
+
+--- Recheck the first driver-list change seen during this restart's cooldown.
+-- Multiple plug/unplug notifications can describe one switch or cancel each other.
+local function RecheckDriversAfterCooldown(previousSignature, now)
+    local deadline = suppressDefaultRefreshUntil
+    if driverCheckDeadline == deadline then return end
+    driverCheckDeadline = deadline
+    local generation = defaultAudioGeneration
+    C_Timer.After(deadline - now, function()
+        if generation ~= defaultAudioGeneration or deadline ~= suppressDefaultRefreshUntil then return end
+        driverCheckDeadline = nil
+        if not CanRefreshDefaultAudio() then return end
+        local signature = GetOutputDriverSignature()
+        if signature and signature ~= previousSignature then
+            ScheduleDefaultAudioRefresh("hardware")
+        end
+    end)
 end
 
 presetFrame:SetScript("OnEvent", function(self, event, name, value)
     if event == "CVAR_UPDATE" then
-        if name == "Sound_OutputDriverName" then
+        if name == "Sound_OutputDriverName" and monitorAudioDevices then
             -- Global Resistance: Hardware switch detected from Blizzard UI or elsewhere.
             VS:StartHardwareRecovery()
-        elseif not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot then
-            VS:SyncBaseline(name, tonumber(value) or 1)
+        elseif MANAGED_CVARS[name] and not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot then
+            local updatedValue = tonumber(value)
+            -- A notification may describe a superseded value or arrive after an internal write ends.
+            if updatedValue == nil or updatedValue ~= tonumber(GetCVar(name))
+                or updatedValue == VS.session.internalAudioCVarValues[name] then
+                return
+            end
+            VS:SyncBaseline(name, updatedValue)
         end
     elseif event == "SOUND_DEVICE_UPDATE" then
         -- [RESILIENCE] Hardware switch/unplug detected from game engine.
-        -- Only trigger recovery if the output driver has actually changed to avoid
+        -- Only trigger volume recovery if the output driver has actually changed to avoid
         -- self-triggering loops on systems where SetCVar fires this event.
         local currentDriver = GetCVar("Sound_OutputDriverName")
+        local currentSignature = GetOutputDriverSignature()
+        local previousSignature = lastDriverSignature
+        local signatureChanged = currentSignature ~= nil and previousSignature ~= nil and currentSignature ~= previousSignature
+        lastDriverSignature = currentSignature or lastDriverSignature
+
         if currentDriver ~= VS.session.lastOutputDriver then
             VS.session.lastOutputDriver = currentDriver
             VS:StartHardwareRecovery()
+        elseif CanRefreshDefaultAudio() then
+            local now = GetTime()
+            local recentUserWrite = VS.session.lastAudioCvarWriteAt and (now - VS.session.lastAudioCvarWriteAt) < 0.5
+            -- During echo suppression only a distinct driver list warrants a deferred check.
+            if now < suppressDefaultRefreshUntil then
+                if signatureChanged then RecheckDriversAfterCooldown(previousSignature, now) end
+            elseif signatureChanged or (not VS.session.isSettingInternal and not recentUserWrite) then
+                ScheduleDefaultAudioRefresh(signatureChanged and "hardware" or "event")
+            end
+        end
+    elseif event == "VOICE_CHAT_OUTPUT_DEVICES_UPDATED" or event == "VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED" then
+        local currentDefaultID = GetSystemDefaultOutputDeviceID()
+        if not CanRefreshDefaultAudio() then
+            if currentDefaultID and not pendingRefreshReason then
+                lastDefaultDeviceID = currentDefaultID
+            end
+            return
+        end
+
+        local idChanged = currentDefaultID ~= nil and lastDefaultDeviceID ~= nil and currentDefaultID ~= lastDefaultDeviceID
+        if idChanged or GetTime() >= suppressDefaultRefreshUntil then
+            ScheduleDefaultAudioRefresh(idChanged and "id" or "event")
         end
     else
         OnPresetEvent()
@@ -550,18 +802,9 @@ function VS.Presets:RefreshEventState()
         if active then anyActiveStates = true; break end
     end
 
-    if not anyActiveStates and (not db.automation.enableTriggers or not hasZonePresets) then
-        -- Complete shutdown of zone events
-        presetFrame:UnregisterAllEvents()
-
-        -- Evaluate one last time to restore volumes if necessary
-        OnPresetEvent()
-
-        return
-    end
-
-    -- If zone triggers are enabled, build map for presets with zones
-    if db.automation.enableTriggers then
+    local monitorZones = db.automation.enableTriggers and (hasZonePresets or anyActiveStates)
+    if monitorZones then
+        -- If zone triggers are enabled, build map for presets with zones.
         for i, preset in ipairs(db.automation.presets) do
             if preset.zones and type(preset.zones) == "table" and #preset.zones > 0 then
                 for _, z in ipairs(preset.zones) do
@@ -579,17 +822,58 @@ function VS.Presets:RefreshEventState()
         presetFrame:RegisterEvent("ZONE_CHANGED")
         presetFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
         presetFrame:RegisterEvent("ZONE_CHANGED_INDOORS")
-        presetFrame:RegisterEvent("CVAR_UPDATE")
-        presetFrame:RegisterEvent("SOUND_DEVICE_UPDATE")
     else
-        -- Zone triggers disabled, unregister non-critical events
+        -- No zone monitoring is needed.
         presetFrame:UnregisterEvent("PLAYER_ENTERING_WORLD")
         presetFrame:UnregisterEvent("ZONE_CHANGED")
         presetFrame:UnregisterEvent("ZONE_CHANGED_NEW_AREA")
         presetFrame:UnregisterEvent("ZONE_CHANGED_INDOORS")
-        -- We ALWAYS keep CVAR_UPDATE if we want baseline sync from Blizzard UI
-        presetFrame:RegisterEvent("CVAR_UPDATE")
+    end
+
+    -- Blizzard volume and mute edits update the baseline even while automation is idle.
+    presetFrame:RegisterEvent("CVAR_UPDATE")
+    monitorAudioDevices = monitorZones or anyActiveStates or db.automation.followSystemDefaultAudio
+    if monitorAudioDevices then
         presetFrame:RegisterEvent("SOUND_DEVICE_UPDATE")
+    else
+        presetFrame:UnregisterEvent("SOUND_DEVICE_UPDATE")
+    end
+
+    if db.automation.followSystemDefaultAudio then
+        -- Enable default-device refresh even without zone triggers or presets.
+        if VS.session.lastOutputDriver == nil then
+            VS.session.lastOutputDriver = GetCVar("Sound_OutputDriverName")
+        end
+        if not lastDefaultDeviceID then
+            lastDefaultDeviceID = GetSystemDefaultOutputDeviceID()
+        end
+        if not lastDriverSignature then
+            lastDriverSignature = GetOutputDriverSignature()
+        end
+        if not defaultDeviceTicker then
+            defaultDeviceTicker = C_Timer.NewTicker(3, CheckDefaultDeviceID)
+        end
+        presetFrame:RegisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
+        presetFrame:RegisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
+    else
+        defaultAudioGeneration = defaultAudioGeneration + 1
+        pendingRefreshReason = nil
+        if defaultDeviceTicker then
+            defaultDeviceTicker:Cancel()
+            defaultDeviceTicker = nil
+        end
+        lastDefaultDeviceID = nil
+        lastDriverSignature = nil
+        driverCheckDeadline = nil
+        if not VS.session.isHardwareColdBoot then
+            suppressDefaultRefreshUntil = -1
+        end
+        for i = 1, #ambiguousRestartTimes do
+            ambiguousRestartTimes[i] = nil
+        end
+        ambiguousLockoutUntil = -1
+        presetFrame:UnregisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
+        presetFrame:UnregisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
     end
 
     -- Evaluate immediately

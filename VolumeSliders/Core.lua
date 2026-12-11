@@ -25,6 +25,7 @@ local math_max   = math.max
 local math_min   = math.min
 local math_ceil  = math.ceil
 local math_log   = math.log
+local math_abs   = math.abs
 local tonumber   = tonumber
 local tostring   = tostring
 local string_format = string.format
@@ -79,14 +80,20 @@ VS.session = {
     baselineMutes = {},
     -- manualOverrides[channel] = true (preset should ignore this channel)
     manualOverrides = {},
-    -- manualActivationTimes[presetIndex] = GetTime() timestamp
+    -- manualActivationTimes[presetIndex] orders toggles across frames and logins.
     manualActivationTimes = {},
     -- registry[type][id] = preset object (flattened during evaluation)
     activeRegistry = {},
     -- Semaphore to prevent recursive infinite loops in CVAR_UPDATE handler.
     isSettingInternal = false,
+    -- Effective values from internal writes, keyed by audio CVar for delayed notifications.
+    internalAudioCVarValues = {},
     -- Hardware restart flag to gate CVAR_UPDATE during device switches.
     isHardwareColdBoot = false,
+    -- Distinguishes background System Default preset-restoration recovery from explicit device recovery.
+    isRestorePresetRecovery = false,
+    -- Timestamp of the last user-initiated audio CVar write (guards against SetCVar->SOUND_DEVICE_UPDATE echoes).
+    lastAudioCvarWriteAt = nil,
 
     -- PERFORMANCE CACHE:
     -- Tracks changes to the set of active presets to avoid redundant string work.
@@ -199,7 +206,7 @@ VS.DEFAULT_FOOTER_ORDER = {
     "showVoiceMode",
 }
 
--- Base defaults retain schemaVersion 9; Init.lua migrations stamp schema 11.
+-- Base defaults retain schemaVersion 9; Init.lua migrations stamp schema 12.
 -- See docs/DATA_SCHEMA.md for the current persisted schema.
 -------------------------------------------------------------------------------
 --- @class VolumeSlidersAutomation
@@ -210,6 +217,7 @@ VS.DEFAULT_FOOTER_ORDER = {
 --- @field enableTriggers boolean
 --- @field enableFishingVolume boolean
 --- @field enableLfgVolume boolean
+--- @field followSystemDefaultAudio boolean
 --- @field fishingPresetIndex integer|nil
 --- @field lfgPresetIndex integer|nil
 
@@ -327,6 +335,7 @@ VS.DEFAULT_DB = {
         enableFishingVolume = false,
         enableLfgVolume = false,
         enableDeviceVolumes = true,
+        followSystemDefaultAudio = false,
         fishingPresetIndex = 0,
         lfgPresetIndex = 0,
     },
@@ -445,6 +454,21 @@ function VS:GetVolumeText()
     return self:FormatVolumeValue(self:GetMasterVolume())
 end
 
+--- Reads a channel offered by the minimap wheel and volume tooltip.
+-- @param channel string Game sound CVar or voice input/output channel.
+-- @return number? Current volume in [0, 1], or nil when unavailable.
+-- @return function? Voice setter accepting a percentage; game sound uses SetCVar.
+function VS:GetScrollableVolume(channel)
+    if channel == "Voice_ChatVolume" then
+        local percent = C_VoiceChat.GetOutputVolume()
+        return percent and percent / 100, C_VoiceChat.SetOutputVolume
+    elseif channel == "Voice_MicVolume" then
+        local percent = C_VoiceChat.GetInputVolume()
+        return percent and percent / 100, C_VoiceChat.SetInputVolume
+    end
+    return tonumber(GetCVar(channel))
+end
+
 --- Adjust a volume channel by one increment in the given direction.
 -- @param delta number Positive = volume up, negative = volume down.
 -- @param customStep? number Optional. Force a specific increment.
@@ -453,8 +477,12 @@ function VS:AdjustVolume(delta, customStep, cvar)
     local targetCVar = cvar or "Sound_MasterVolume"
     local increment = customStep
     
-    local volStr = GetCVar(targetCVar) or "1"
-    local current = tonumber(volStr) or 1
+    local current, setVoiceVolume = self:GetScrollableVolume(targetCVar)
+    local voice = VolumeSlidersMMDB.voice
+    local muted = setVoiceVolume and voice["MuteState_" .. targetCVar]
+    if setVoiceVolume and current == nil then return end
+    if muted then current = (voice["SavedVol_" .. targetCVar] or 100) / 100 end
+    current = current or 1
 
     -- Logic: If no custom step is provided, use dynamic increments based on volume level and modifiers.
     if not increment then
@@ -476,9 +504,20 @@ function VS:AdjustVolume(delta, customStep, cvar)
         current = current - increment
     end
 
-    -- Safety: Clamp to the valid [0, 1] range and persist to global WoW CVars.
+    -- Adjust the saved unmute level without opening a muted microphone.
     current = math_max(0, math_min(1, current))
-    SetCVar(targetCVar, current)
+    if setVoiceVolume then
+        local percent = math_floor(current * 100 + 0.5)
+        current = percent / 100
+        voice["SavedVol_" .. targetCVar] = percent
+        if not muted then setVoiceVolume(percent) end
+    else
+        if targetCVar == "Sound_MasterVolume" and self.session.isHardwareColdBoot then
+            self:CancelHardwareRecovery()
+        end
+        self:MarkAudioCvarWrite()
+        SetCVar(targetCVar, current)
+    end
 
     -- Broker Sync: Update the DataBroker text ONLY if we adjusted the Master Volume.
     if targetCVar == "Sound_MasterVolume" and VS.VolumeSlidersObject then
@@ -487,18 +526,37 @@ function VS:AdjustVolume(delta, customStep, cvar)
 
     -- UI Sync: If the popup panel is open, push the new value into the specific slider widget.
     if VS.sliders and VS.sliders[targetCVar] then
-         local sliderVal = 1 - current
-         VS.sliders[targetCVar]:SetValue(sliderVal)
-         VS.sliders[targetCVar].valueText:SetText(self:FormatVolumeValue(current))
+        VS.sliders[targetCVar]:RefreshValue()
     end
 
     -- Unified State Sync: Keep the baseline informed of manual user adjustments.
-    self:SyncBaseline(targetCVar, current)
+    if not muted then self:SyncBaseline(targetCVar, current) end
 
     -- Sample Sound: Play a test chime if enabled.
     if self.PlaySampleSound then
         self:PlaySampleSound(targetCVar, current, true)
     end
+end
+
+--- Records the timestamp of a user-initiated audio CVar change so hardware listeners
+--- can distinguish manual volume/mute edits from real device switches.
+function VS:MarkAudioCvarWrite()
+    if self.session then
+        self.session.lastAudioCvarWriteAt = GetTime()
+    end
+end
+
+--- Writes an audio CVar without treating its notifications as user edits.
+-- @param name string The audio volume or mute CVar.
+-- @param value number|string The value to apply to the client.
+function VS:SetInternalAudioCVar(name, value)
+    local sess = self.session
+    local wasSettingInternal = sess.isSettingInternal
+    sess.isSettingInternal = true
+    self:MarkAudioCvarWrite()
+    SetCVar(name, value)
+    sess.internalAudioCVarValues[name] = tonumber(GetCVar(name))
+    sess.isSettingInternal = wasSettingInternal
 end
 
 --- Centralized dispatcher for synchronizing the volume baseline and manual overrides.
@@ -507,6 +565,8 @@ end
 -- @param isVoiceMuteToggle boolean Optional. True if this call originated from a Voice Chat mute checkbox.
 function VS:SyncBaseline(channel, value, isVoiceMuteToggle)
     local sess = self.session
+    -- A confirmed user edit supersedes the last internal write for this CVar.
+    sess.internalAudioCVarValues[channel] = nil
     local targetChannel = channel
     local isMuteCVar = false
 
@@ -575,6 +635,7 @@ function VS:CancelHardwareRecovery()
         sess.recoverySafetyTimer = nil
     end
     sess.isHardwareColdBoot = false
+    sess.isRestorePresetRecovery = false
 
     -- [UI] Ensure the Master slider is unlocked
     if self.SetMasterSliderLocked then
@@ -587,22 +648,28 @@ end
 -- restored after a hardware output change (manual or engine-initiated).
 -- @param targetVolume number? Optional. The volume to restore (0.0-1.0).
 -- @param optionalDeviceName string? Optional. The name of the device being switched to.
-function VS:StartHardwareRecovery(targetVolume, optionalDeviceName)
+-- @param restorePresetState boolean? Reapply the current volume and mute stack after a default-device refresh.
+function VS:StartHardwareRecovery(targetVolume, optionalDeviceName, restorePresetState)
     local sess = self.session
     local db = VolumeSlidersMMDB
 
     -- [ENFORCEMENT LOOP PROTECTION]
     -- On some systems, SetCVar calls can trigger a SOUND_DEVICE_UPDATE event.
-    -- If we are already in the middle of a recovery ticker, we MUST NOT cancel
-    -- and restart it, otherwise we enter an infinite loop where the tick count
-    -- never reaches the end and the slider stays locked forever.
-    if sess.recoveryTicker then return end
+    -- Ignore re-entrant device events. A manual selection or an external switch away from
+    -- System Default can supersede an active recovery.
+    if sess.recoveryTicker then
+        local canSupersede = targetVolume ~= nil
+            or (sess.isRestorePresetRecovery and not restorePresetState and GetCVar("Sound_OutputDriverIndex") ~= "0")
+        if not canSupersede then return end
+        self:CancelHardwareRecovery()
+    end
 
     -- [RESILIENCE] Shared cleanup: tear down any pending safety nets before starting.
     if sess.recoverySafetyTimer then sess.recoverySafetyTimer:Cancel(); sess.recoverySafetyTimer = nil end
 
     -- [GATING] Enable the hardware cold boot flag to ignore engine-initiated CVAR_UPDATEs.
     sess.isHardwareColdBoot = true
+    sess.isRestorePresetRecovery = (restorePresetState == true)
 
     -- [UI] Lock the Master slider and show the "Switching..." indicator.
     if self.SetMasterSliderLocked then
@@ -611,7 +678,7 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName)
 
     -- Determine target volume if not provided (handles external switches via Blizzard UI).
     local target = targetVolume
-    if not target then
+    if not target and not restorePresetState then
         local currentDevice = optionalDeviceName or GetCVar("Sound_OutputDriverName")
         if db.automation.enableDeviceVolumes and db.hardware.deviceVolumes[currentDevice] then
             target = db.hardware.deviceVolumes[currentDevice]
@@ -622,8 +689,19 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName)
 
     -- Persistent UI and CVar application tracker.
     local function Apply()
+        if restorePresetState then
+            if GetCVar("Sound_OutputDriverIndex") == "0" then
+                self.Presets:EvaluateAllPresets()
+            end
+            return
+        end
+
         sess.isSettingInternal = true
-        SetCVar("Sound_MasterVolume", target)
+        local targetNum = tonumber(target)
+        local currentNum = tonumber(GetCVar("Sound_MasterVolume"))
+        if targetNum and (not currentNum or math_abs(currentNum - targetNum) > 1e-4) then
+            self:SetInternalAudioCVar("Sound_MasterVolume", targetNum)
+        end
 
         -- Force UI Sync
         if self.sliders and self.sliders["Sound_MasterVolume"] then
@@ -666,6 +744,7 @@ end
 -- Also updates the minimap icon texture and the Master slider's mute checkbox.
 function VS:VolumeSliders_ToggleMute()
     local soundEnabled = GetCVar("Sound_EnableAllSound")
+    VS:MarkAudioCvarWrite()
     if soundEnabled == "1" then
         SetCVar("Sound_EnableAllSound", 0)
         VS:SyncBaseline("Sound_EnableAllSound", "0")
@@ -822,17 +901,13 @@ function VS:ProcessMinimapAction(triggerStr, clickedFrame, delta)
                     Settings.OpenToCategory("Volume Sliders")
                 end
             elseif eff == "RESET_POSITION" then
-                -- Reset the minimalist button to its default corner anchor.
-                VolumeSlidersMMDB.minimalistOffsetX = -35
-                VolumeSlidersMMDB.minimalistOffsetY = -5
-                if VS.minimalistButton then
-                    VS.minimalistButton:ClearAllPoints()
-                    VS.minimalistButton:SetPoint("BOTTOMRIGHT", Minimap, "BOTTOMRIGHT", -35, -5)
-                end
+                db.layout.customX, db.layout.customY = nil, nil
+                VS.brokerFrame = clickedFrame or VS.brokerFrame
+                VS:Reposition()
             elseif eff == "TOGGLE_TRIGGERS" then
-                VolumeSlidersMMDB.enableTriggers = not VolumeSlidersMMDB.enableTriggers
+                db.automation.enableTriggers = not db.automation.enableTriggers
                 if VS.Presets and VS.Presets.RefreshEventState then VS.Presets:RefreshEventState() end
-                if VS.triggerCheck then VS.triggerCheck:SetChecked(VolumeSlidersMMDB.enableTriggers) end
+                if VS.triggerCheck then VS.triggerCheck:SetChecked(db.automation.enableTriggers) end
                 PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
             elseif eff == "SCROLL_VOLUME" then
                 local channel = action.stringTarget or "Sound_MasterVolume"

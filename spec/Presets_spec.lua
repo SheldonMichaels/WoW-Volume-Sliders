@@ -9,6 +9,7 @@ describe("Registry-based Preset Logic (Unified State Stack)", function()
     before_each(function()
         _G.VolumeSlidersMMDB = {
             schemaVersion = 5,
+            toggles = {},
             automation = {
                 enableTriggers = true,
                 presets = {}
@@ -32,6 +33,7 @@ describe("Registry-based Preset Logic (Unified State Stack)", function()
         local addonName, addonTable = CreateAddonContext()
         loadfile("VolumeSliders/Core.lua")(addonName, addonTable)
         loadfile("VolumeSliders/Presets.lua")(addonName, addonTable)
+        loadfile("VolumeSliders/SliderWidgets.lua")(addonName, addonTable)
 
         VS = addonTable
 
@@ -39,6 +41,13 @@ describe("Registry-based Preset Logic (Unified State Stack)", function()
         VS.session.baselineVolumes["Sound_MasterVolume"] = 1.0
         VS.session.baselineMutes["Sound_MasterVolume"] = "1"
     end)
+
+    local function CreateMasterSlider()
+        local slider = VS:CreateVerticalSlider(_G.UIParent, "PresetMasterSlider", "Master",
+            "Sound_MasterVolume", "Sound_EnableAllSound", 0, 1, 0.01)
+        VS.sliders.Sound_MasterVolume = slider
+        return slider
+    end
 
     it("layers automation over baseline successfully", function()
         _G.VolumeSlidersMMDB.automation.presets = {
@@ -84,33 +93,96 @@ describe("Registry-based Preset Logic (Unified State Stack)", function()
     end)
 
     it("reveals the earlier manual preset before restoring baseline", function()
-        local quiet = { name = "Quiet", volumes = { Sound_MasterVolume = 0.2 }, ignored = {} }
+        local quiet = {
+            name = "Quiet", volumes = { Sound_MasterVolume = 0.2 }, mutes = { Sound_MasterVolume = true },
+        }
         local loud = { name = "Loud", volumes = { Sound_MasterVolume = 0.8 }, ignored = {} }
         _G.VolumeSlidersMMDB.automation.presets = { quiet, loud }
 
         VS.Presets:TogglePreset(quiet, 1)
+        assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
         _G.AdvanceTime(1)
         VS.Presets:TogglePreset(loud, 2)
         assert.equal("0.8", _G.cvarStorage.Sound_MasterVolume)
+        assert.equal("1", _G.cvarStorage.Sound_EnableAllSound)
 
         VS.Presets:TogglePreset(loud, 2)
         assert.equal("0.2", _G.cvarStorage.Sound_MasterVolume)
+        assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
 
         VS.Presets:TogglePreset(quiet, 1)
         assert.equal("1", _G.cvarStorage.Sound_MasterVolume)
+        assert.equal("1", _G.cvarStorage.Sound_EnableAllSound)
     end)
 
-    it("restores a pre-existing manual mute after an automated preset ends", function()
-        VS.session.baselineMutes.Sound_MasterVolume = "0"
-        _G.cvarStorage.Sound_EnableAllSound = "0"
+    describe("Master mute precedence", function()
+        local manualPreset
+
+        before_each(function()
+            local zonePreset = {
+                name = "Quiet Zone",
+                zones = { "Elwynn Forest" },
+                volumes = { Sound_MasterVolume = 0.3 },
+                mutes = { Sound_MasterVolume = true },
+            }
+            manualPreset = { name = "Manual", volumes = { Sound_MasterVolume = 0.6 } }
+            _G.VolumeSlidersMMDB.automation.presets = { zonePreset, manualPreset }
+            VS.Presets:RefreshEventState()
+        end)
+
+        it("unmutes Master at 60% and restores the zone mute when the manual preset ends", function()
+            assert.equal("0.3", _G.cvarStorage.Sound_MasterVolume)
+            assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
+
+            assert.is_true(VS.Presets:TogglePreset(manualPreset, 2))
+            assert.equal("0.6", _G.cvarStorage.Sound_MasterVolume)
+            assert.equal("1", _G.cvarStorage.Sound_EnableAllSound)
+
+            assert.is_false(VS.Presets:TogglePreset(manualPreset, 2))
+            assert.equal("0.3", _G.cvarStorage.Sound_MasterVolume)
+            assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
+
+            _G.zoneStates.real = "Unknown"
+            VS.Presets:RefreshEventState()
+            assert.equal("1", _G.cvarStorage.Sound_MasterVolume)
+            assert.equal("1", _G.cvarStorage.Sound_EnableAllSound)
+        end)
+
+        it("keeps Master muted when the slider moves and restores sound when the zone ends", function()
+            local slider = CreateMasterSlider()
+            assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
+
+            slider:GetScript("OnValueChanged")(slider, 0.25)
+            assert.equal("0.75", _G.cvarStorage.Sound_MasterVolume)
+            assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
+
+            _G.zoneStates.real = "Unknown"
+            VS.Presets:RefreshEventState()
+            assert.equal("0.75", _G.cvarStorage.Sound_MasterVolume)
+            assert.equal("1", _G.cvarStorage.Sound_EnableAllSound)
+        end)
+    end)
+
+    it("preserves a user mute through automated volume and mute presets", function()
+        local muteCheck = CreateMasterSlider().muteCheck
+        muteCheck:SetChecked(true)
+        muteCheck:GetScript("OnClick")(muteCheck)
         _G.VolumeSlidersMMDB.automation.presets = {
-            { name = "Zone", priority = 10, zones = { "Elwynn Forest" },
-              volumes = { Sound_MasterVolume = 0.5 }, ignored = {} }
+            { name = "Zone Volume", zones = { "Elwynn Forest" }, volumes = { Sound_MasterVolume = 0.5 } },
+            { name = "Zone Mute", zones = { "Duskwood" }, volumes = { Sound_MasterVolume = 0.4 },
+              mutes = { Sound_MasterVolume = true } },
         }
 
         VS.Presets:RefreshEventState()
+        assert.equal("0.5", _G.cvarStorage.Sound_MasterVolume)
         assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
-        _G.zoneStates = { real = "Unknown", sub = "Unknown", mini = "Unknown" }
+
+        _G.zoneStates.real = "Duskwood"
+        VS.Presets:RefreshEventState()
+        assert.equal("0.4", _G.cvarStorage.Sound_MasterVolume)
+        assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
+
+        _G.zoneStates.real = "Unknown"
         VS.Presets:RefreshEventState()
         assert.equal("0", _G.cvarStorage.Sound_EnableAllSound)
         assert.equal("1", _G.cvarStorage.Sound_MasterVolume)

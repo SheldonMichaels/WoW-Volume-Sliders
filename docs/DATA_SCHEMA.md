@@ -3,7 +3,7 @@
 **Database:** `VolumeSlidersMMDB`
 **Scope:** Global / Account-wide
 **Format:** Serialized Lua Table (Pseudo-JSON representation below)
-**Last Audited:** 2026-11-24 (SchemaVersion 11)
+**Last Audited:** 2026-12-10 (SchemaVersion 12)
 
 This document defines the exact shape of the saved variables used by Volume Sliders. It acts as the single source of truth for the data layer, distinguishing between user-configurable options, transient session states, and deprecated keys.
 
@@ -15,7 +15,7 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
 
 ```json
 {
-  "schemaVersion": 11,
+  "schemaVersion": 12,
 
   // ---------------------------------------------------------
   // 1. APPEARANCE & WINDOW STYLING
@@ -200,6 +200,7 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
     "enableFishingVolume": "boolean",  // Default: false (Enables fishing splash boost automation)
     "enableLfgVolume": "boolean",      // Default: false (Enables LFG queue pop boost automation)
     "enableDeviceVolumes": "boolean",  // Default: true (Enables per-hardware-device master volume tracking)
+    "followSystemDefaultAudio": "boolean", // Default: false (Refreshes game audio when System Default output changes)
     "fishingPresetIndex": "number",    // Default: 0 (Index in `presets` array for the fishing automation profile)
     "lfgPresetIndex": "number",        // Default: 0 (Index in `presets` array for the LFG automation profile)
     
@@ -224,9 +225,9 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
         }
       }
     ], // Default: [] (Sunwell Silencer injected if empty on login)
-    // Tracks manually toggled presets and their exact activation timestamp.
+    // Tracks manually toggled presets in activation order.
     "activeManualPresets": {
-      "[presetIndex]": "number" // Default: {} (GetTime() timestamp when toggled ON)
+      "[presetIndex]": "number" // Based on GetTime(), advanced past active entries when uptime repeats or resets.
     }
   },
 
@@ -294,3 +295,7 @@ Injects default values for the new `minimap` customization fields (`iconScale`, 
 ## Migration Contract (`Init.lua:Migrate_V10_to_V11`)
 
 Normalizes persisted `minimap.mouseActions` triggers from `"None+Scroll"` (written by the v3.0.0–v3.12.0 default table) to `"Scroll"` so unmodified mouse-wheel scrolling matches `VS:GetActiveTriggerString()`. Preserves the migrated binding's channel and step size. An existing `"Scroll"` binding takes precedence if it has an assigned effect. The migration stamps `schemaVersion = 11`.
+
+## Migration Contract (`Init.lua:Migrate_V11_to_V12`)
+
+Adds `automation.followSystemDefaultAudio`, defaulting to `false` when absent. Preserves a saved choice and stamps `schemaVersion = 12`.

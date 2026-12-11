@@ -594,6 +594,18 @@ local function Migrate_V10_to_V11(db)
     db.schemaVersion = 11
 end
 
+--- Adds the opt-in system default audio refresh preference.
+-- @param db table The VolumeSlidersMMDB global table.
+local function Migrate_V11_to_V12(db)
+    if db.schemaVersion and db.schemaVersion >= 12 then return end
+
+    db.automation = db.automation or {}
+    if db.automation.followSystemDefaultAudio == nil then
+        db.automation.followSystemDefaultAudio = false
+    end
+    db.schemaVersion = 12
+end
+
 -------------------------------------------------------------------------------
 -- Main Event Handler (PLAYER_LOGIN)
 --
@@ -618,6 +630,7 @@ initFrame:SetScript("OnEvent", function(self, event)
     Migrate_V8_to_V9(db)
     Migrate_V9_to_V10(db)
     Migrate_V10_to_V11(db)
+    Migrate_V11_to_V12(db)
     
     -- Smart Auto-Detection for Minimalist Minimap Icon
     -- We do this BEFORE MergeTable to ensure detection sets the "Smart Default"
@@ -782,6 +795,9 @@ initFrame:SetScript("OnEvent", function(self, event)
     -- Update the minimap icon to the correct mute state and pre-create the
     -- options frame so it's ready for instant display.
     VS:InitializeSettings()
+
+    _G.SLASH_VOLUMESLIDERSREFRESH1 = "/vsrefresh"
+    SlashCmdList.VOLUMESLIDERSREFRESH = function() VS.Presets:RequestDefaultAudioRefresh() end
 
     if VS.Presets and VS.Presets.RefreshEventState then
         VS.Presets:RefreshEventState()

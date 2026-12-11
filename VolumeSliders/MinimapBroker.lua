@@ -160,8 +160,8 @@ VS.VolumeSlidersObject = VS.LDB:NewDataObject("Volume Sliders", {
                     end
                 end
             elseif item.type == "ChannelVolume" and item.channel then
-                local valStr = GetCVar(item.channel) or "0"
-                local valueText = VS:FormatVolumeValue(tonumber(valStr) or 0)
+                local value = VS:GetScrollableVolume(item.channel)
+                local valueText = value and VS:FormatVolumeValue(value) or "Unavailable"
                 local niceNames = {
                     ["Sound_MasterVolume"] = "Master",
                     ["Sound_SFXVolume"] = "SFX",
@@ -635,15 +635,23 @@ end
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("CVAR_UPDATE")
 eventFrame:SetScript("OnEvent", function(self, event, cvarName, value)
-    if not VS.session.isHardwareColdBoot and cvarName == "Sound_MasterVolume" then
-        -- Update the broker display text.
-        VS.VolumeSlidersObject.text = VS:GetVolumeText()
+    -- Preset evaluation and hardware recovery refresh the display after their own writes.
+    local session = VS.session
+    if cvarName ~= "Sound_MasterVolume" or session.isSettingInternal or session.isHardwareColdBoot then
+        return
+    end
 
-        -- Sync the Master slider if the panel is open.
-        if VS.sliders and VS.sliders["Sound_MasterVolume"] then
-             local val = tonumber(value) or 0
-             VS.sliders["Sound_MasterVolume"]:SetValue(1 - val)
-             VS.sliders["Sound_MasterVolume"].valueText:SetText(VS:FormatVolumeValue(val))
-        end
+    -- Ignore superseded notifications and delayed echoes of internal writes.
+    local updatedValue = tonumber(value)
+    if updatedValue == nil or updatedValue ~= tonumber(GetCVar(cvarName))
+        or updatedValue == session.internalAudioCVarValues[cvarName] then
+        return
+    end
+
+    VS.VolumeSlidersObject.text = VS:GetVolumeText()
+
+    local slider = VS.sliders and VS.sliders[cvarName]
+    if slider then
+        slider:RefreshValue()
     end
 end)
