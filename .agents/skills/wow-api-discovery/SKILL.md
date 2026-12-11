@@ -12,4 +12,4 @@ description: Verifies WoW Retail (12.x) and WoW Forever (16001) API signatures, 
 3. If a `wow-api` MCP server is available in the active session, use its lookup tools first. Verify findings against client-specific documentation or UI source for the target build. Use those sources directly when the server is unavailable.
 4. Cross-reference existing usage in `VolumeSliders/` and mocks in `spec/setup.lua`.
 5. Report exact signatures, event payloads, return values, client-specific differences (Retail vs. Forever), deprecation status, and taint or combat-lockdown risks.
-6. Clearly mark anything that could not be verified. Do not edit source code during this research step.
+6. For each finding that affects the change, name the client and build or interface number and cite a source URL or a source file and revision. Mark each target client without supporting evidence as unverified. Do not edit source code during this research step.
