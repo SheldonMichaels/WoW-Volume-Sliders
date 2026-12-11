@@ -5,21 +5,26 @@ on:
     branches: [ "master" ]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
 
     - name: Setup Lua
-      uses: leafo/gh-actions-lua@v13
+      uses: leafo/gh-actions-lua@32909a2dea0a48c433aec79e7fcd31b4cd55800f # v13.1.0
       with:
         luaVersion: "5.1.5"
         buildCache: true
 
     - name: Setup Luarocks
-      uses: leafo/gh-actions-luarocks@v6
+      uses: leafo/gh-actions-luarocks@1c4a92caecc8f6850f673cbadfd57b3e555417ce # v6.1.1
 
     - name: Install dependencies
       run: |

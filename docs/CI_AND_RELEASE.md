@@ -23,12 +23,12 @@ The initial 80% gate is applied to the core module scope declared there.
 
 ## 3) Package and Release (`.github/workflows/release.yml`)
 
-- Triggered on tags matching `v*` and manual dispatch
-- Uses a two-job flow:
-  1. `validate` (lint + tests)
-  2. `release` (packager publish), which depends on `validate`
+- Stable tags such as `v3.13.0` publish to GitHub Releases and CurseForge after lint and tests pass. The tagged commit must be on `origin/master`.
+- Beta tags such as `v3.13.0-beta6` can publish from development commits. Both stable and beta tags must match the TOC version and the newest changelog heading.
+- **Run workflow** runs lint and tests and attaches the preview ZIP to the Actions run. BigWigs runs with `-d` to skip publishing.
+- The publish job uses the `release` environment, which allows `v*` tags, and its `CURSEFORGE_TOKEN` secret.
 
-Release packaging uses `BigWigsMods/packager@v2`.
+Release packaging uses BigWigs. Workflow actions are pinned to commit SHAs, and Dependabot groups version updates into one monthly pull request.
 
 ## Changelog Extraction Behavior
 
@@ -66,6 +66,8 @@ After the maintainer confirms the merge:
 3. Verify `HEAD`, `CHANGELOG.md`, and `VolumeSliders/VolumeSliders.toc` match the intended release version.
 4. Delete the merged local `dev/*` branch. Squash merges usually require `git branch -D` because the exact branch commit is not an ancestor of `master`.
 5. Ask explicit permission before creating and pushing the annotated release tag for the exact version, for example `v3.9.1`.
+
+After tagging, confirm the ZIP appears in [GitHub Releases](https://github.com/SheldonMichaels/WoW-Volume-Sliders/releases) and the expected release or beta channel on [CurseForge](https://www.curseforge.com/wow/addons/volume-sliders/files/all). If a job fails before either upload, fix the cause and rerun it. If only one destination has the ZIP, check its upload log and recover the missing upload with the verified ZIP before retrying publication.
 
 ## Local Equivalents
 

@@ -6,21 +6,27 @@ on:
       - "v*"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Lua
-        uses: leafo/gh-actions-lua@v13
+        uses: leafo/gh-actions-lua@32909a2dea0a48c433aec79e7fcd31b4cd55800f # v13.1.0
         with:
           luaVersion: "5.1.5"
           buildCache: true
 
       - name: Setup Luarocks
-        uses: leafo/gh-actions-luarocks@v6
+        uses: leafo/gh-actions-luarocks@1c4a92caecc8f6850f673cbadfd57b3e555417ce # v6.1.1
 
       - name: Install test and lint dependencies
         run: |
@@ -33,33 +39,52 @@ jobs:
       - name: Run Busted
         run: busted . --verbose
 
+      - name: Prepare preview changelog
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 .github/scripts/prepare_release.py
+
+      - name: Build preview ZIP
+        if: github.event_name == 'workflow_dispatch'
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        with:
+          args: -d
+
+      - name: Save preview ZIP
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: .release/VolumeSliders-*.zip
+          include-hidden-files: true
+          archive: false
+          if-no-files-found: error
+
   release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     needs: validate
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
 
-    env:
-      CF_API_KEY: ${{ secrets.CF_API_KEY }}
-      GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
-
     steps:
       - name: Clone project
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Extract latest changelog section
+      - name: Validate release and prepare changelog
+        env:
+          HAS_CURSEFORGE_TOKEN: ${{ secrets.CURSEFORGE_TOKEN != '' }}
         run: |
-          python3 -c "
-          import re
-          with open('CHANGELOG.md', 'r', encoding='utf-8') as f:
-              text = f.read()
-          match = re.search(r'(## v.*?)(?=\n## v|\Z)', text, re.DOTALL)
-          if match:
-              with open('CHANGELOG.md', 'w', encoding='utf-8') as f:
-                  f.write(match.group(1).strip() + '\n')
-          "
+          if [[ "$HAS_CURSEFORGE_TOKEN" != true ]]; then
+            echo 'Missing CURSEFORGE_TOKEN in the release environment.' >&2
+            exit 1
+          fi
+          python3 .github/scripts/prepare_release.py "$GITHUB_REF_NAME"
 
       - name: Package and release
-        uses: BigWigsMods/packager@v2
+        uses: BigWigsMods/packager@01e8631a69c69d7654c788d152630d5fed9e3812 # v2.7.0
+        env:
+          CF_API_KEY: ${{ secrets.CURSEFORGE_TOKEN }}
+          GITHUB_OAUTH: ${{ github.token }}
