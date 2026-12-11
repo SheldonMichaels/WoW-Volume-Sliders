@@ -1,35 +1,16 @@
-# Changelog (v3.13.0-beta6)
+# Changelog (v3.13.0)
 
-## v3.13.0-beta6 — 2026-12-10
-
-- Clarified the **Follow System Default Audio** note and tooltip under **Automation** settings to show that WoW Audio must be set to System Default and when `/vsrefresh` is needed.
-
-## v3.13.0-beta5 — 2026-12-10
-
-- **Follow System Default Audio** now remembers the last known output when WoW temporarily loses its device list. Connecting or disconnecting a device during that gap can still trigger an audio refresh.
-- If game sound stays on the old device after you change the Windows default, type `/vsrefresh` with **Follow System Default Audio** enabled and WoW’s output set to **System Default**.
-- The last manual preset you turn on now keeps priority after a computer restart. Turning off a preset restored from older settings also keeps it off after the next login.
-
-## v3.13.0-beta4 — 2026-12-10
-
-- **Follow System Default Audio** now checks for a changed default output even if WoW skips the device notification. If sound stays on the old device, type `/vsrefresh` in chat to switch to the current system default.
-- Fixed cases where editing or deleting presets could change the wrong preset, and where volume or mute settings could be lost after a preset ended or an audio device changed.
-- Improved popup positioning, minimap volume controls, and voice slider defaults. Added Retail 12.1.7 to the supported versions.
-
-## v3.13.0-beta3 — 2026-12-07
-
-### Fixed
-- **Follow System Default Audio** now responds when audio devices are connected, disconnected, or switched even when WoW Voice Chat is disabled or keeps a fixed default device ID, while preventing feedback loops after restarting sound.
-
-## v3.13.0-beta2 — 2026-12-05
-
-### Fixed
-- **Follow System Default Audio** now refreshes only when WoW reports a different default device, avoiding repeated audio cutouts from duplicate notifications. Switching devices in WoW’s settings during a refresh now restores the new device’s saved volume.
-
-## v3.13.0-beta1 — 2026-12-05
+## v3.13.0 — 2026-12-10
 
 ### Added
-- **Follow System Default Audio** lets WoW follow your system audio output when you switch between devices, such as speakers and a headset. To try it, set WoW’s **Game Sound Output** to **System Default** and enable **Follow System Default Audio** under **Volume Sliders → Automation**.
+- **Follow System Default Audio**: Added an opt-in setting under **Automation** that keeps WoW’s sound aligned with your Windows default output when **Game Sound Output** is set to **System Default**. Switching devices, plugging or unplugging audio gear, or quickly switching back and forth between connected devices now refreshes game audio automatically while keeping your active presets and mutes intact.
+- **Manual Audio Refresh (`/vsrefresh`)**: Added the `/vsrefresh` chat command to immediately route game sound to your current system default output if WoW stays on an old device.
+- **WoW Retail 12.1.7 Support**: Added compatibility for Retail patch `12.1.7`.
+
+### Fixed
+- **Audio Recovery & Loop Protection**: Prevented sound-restart echo loops, restored saved per-device volumes when switching outputs in Blizzard’s settings, and protected manual volume and mute edits even when WoW temporarily loses its device list or adjusts audio settings during recovery.
+- **Presets & Baselines**: Fixed preset saving, editing, and deletion index handling; preserved manual preset priority order and off-states across logins; prevented delayed audio notifications from overwriting baseline volumes or mutes; and fixed voice slider defaults in the preset editor.
+- **Popup & Minimap Controls**: Fixed popup window positioning, zone trigger shortcuts on the minimap tooltip, voice slider baselines, and minimap volume controls.
 
 ## v3.12.1 — 2026-11-27
 

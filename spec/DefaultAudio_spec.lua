@@ -1,7 +1,7 @@
 local assert = require("luassert")
 
 describe("Follow System Default Audio", function()
-    local VS, cvars, frame, registeredEvents, restarts, availableDevices, outputDrivers, delayedEcho, delayedHardwareEcho, testToken
+    local VS, cvars, frame, registeredEvents, restarts, availableDevices, outputDrivers, delayedEcho, delayedHardwareEcho, testToken, formatCVarValue
     local originalGetCVar, originalSetCVar, originalRestartSound, originalMovieFrame
     local originalGetAvailableOutputDevices, originalGetNumDrivers, originalGetDriverName
     local deviceEvent = "VOICE_CHAT_OUTPUT_DEVICES_UPDATED"
@@ -32,6 +32,7 @@ describe("Follow System Default Audio", function()
         restarts = 0
         delayedEcho = false
         delayedHardwareEcho = false
+        formatCVarValue = nil
         outputDrivers = { "System Default", "Speakers" }
         SetDefaultDevice("dev-speakers")
 
@@ -46,7 +47,7 @@ describe("Follow System Default Audio", function()
         _G.Sound_GameSystem_GetOutputDriverNameByIndex = function(idx) return outputDrivers[idx + 1] end
         _G.GetCVar = function(name) return cvars[name] or "1" end
         _G.SetCVar = function(name, value)
-            cvars[name] = tostring(value)
+            cvars[name] = formatCVarValue and formatCVarValue(name, value) or tostring(value)
             FireEvent("CVAR_UPDATE", name, cvars[name])
         end
         _G.Sound_GameSystem_RestartSoundSystem = function()
@@ -287,7 +288,7 @@ describe("Follow System Default Audio", function()
         end
         assert.are.equal(1, restarts)
 
-        -- After the 3s cooldown expires, a subsequent hardware change triggers another refresh.
+        -- After the echo-suppression window and recovery finish, a subsequent hardware change triggers another refresh.
         outputDrivers = { "System Default", "Speakers" }
         FireEvent("SOUND_DEVICE_UPDATE")
         _G.AdvanceTime(0.5)
@@ -314,9 +315,8 @@ describe("Follow System Default Audio", function()
         end)
 
         local function finishCooldown()
-            for _ = 1, 5 do _G.AdvanceTime(0.5) end
+            for _ = 1, 4 do _G.AdvanceTime(0.5) end
             assert.equal(1, restarts)
-            _G.AdvanceTime(0.5)
             _G.AdvanceTime(0.5)
         end
 
@@ -638,5 +638,264 @@ describe("Follow System Default Audio", function()
         assert.are.equal("0.4", cvars.Sound_MasterVolume)
         FireEvent("CVAR_UPDATE", "Sound_MasterVolume", "0.4")
         assert.are.equal(0.6, VS.session.baselineVolumes.Sound_MasterVolume)
+    end)
+
+    it("queues and performs two restarts for rapid A -> B -> A between plugged-in devices when Voice Chat is unavailable", function()
+        availableDevices = nil
+        outputDrivers = { "System Default", "Speakers", "Headset" }
+        VS.session.baselineVolumes.Sound_MasterVolume = 0.4
+        EnableSync()
+
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(1, restarts)
+        assert.is_true(VS.session.isHardwareColdBoot)
+
+        -- User switches back ~1s after restart (past 0.75s echo suppression, mid-recovery).
+        _G.AdvanceTime(0.5)
+        _G.AdvanceTime(0.5)
+        FireEvent("SOUND_DEVICE_UPDATE")
+        assert.are.equal(1, restarts)
+
+        -- Must wait until 2s recovery completes before the second restart runs.
+        _G.AdvanceTime(0.5)
+        _G.AdvanceTime(0.5)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal(1, restarts)
+
+        _G.AdvanceTime(0.5)
+        assert.are.equal(2, restarts)
+
+        _G.AdvanceTime(2.0)
+        _G.AdvanceTime(3.0)
+        assert.are.equal(2, restarts)
+        assert.are.equal("0.4", cvars.Sound_MasterVolume)
+    end)
+
+    it("queues and performs two restarts for rapid A -> B -> A when Voice Chat reports a constant placeholder deviceID", function()
+        SetDefaultDevice("Default System Device")
+        EnableSync()
+
+        FireEvent(deviceEvent)
+        _G.AdvanceTime(0.5)
+        assert.are.equal(1, restarts)
+        assert.is_true(VS.session.isHardwareColdBoot)
+
+        -- User switches back ~1s after restart while deviceID stays constant.
+        _G.AdvanceTime(1.0)
+        FireEvent(activeDeviceEvent)
+        assert.are.equal(1, restarts)
+
+        _G.AdvanceTime(1.0)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal(1, restarts)
+
+        _G.AdvanceTime(0.5)
+        assert.are.equal(2, restarts)
+
+        _G.AdvanceTime(5.0)
+        assert.are.equal(2, restarts)
+    end)
+
+    it("trips the circuit breaker on repeated delayed ambiguous echoes and keeps proven or manual refreshes working", function()
+        availableDevices = nil
+        local baseRestart = _G.Sound_GameSystem_RestartSoundSystem
+        local emitDelayedAmbiguousEcho = true
+        _G.Sound_GameSystem_RestartSoundSystem = function()
+            baseRestart()
+            if emitDelayedAmbiguousEcho then
+                local token = testToken
+                _G.C_Timer.After(0.8, function()
+                    if token == testToken then FireEvent("SOUND_DEVICE_UPDATE") end
+                end)
+            end
+        end
+        EnableSync()
+
+        FireEvent("SOUND_DEVICE_UPDATE")
+        for _ = 1, 60 do
+            _G.AdvanceTime(0.1)
+        end
+
+        assert.are.equal(2, restarts)
+
+        -- While locked out (lockout lasts 6s from ~3.8s), an ambiguous event is ignored.
+        emitDelayedAmbiguousEcho = false
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(2, restarts)
+
+        -- Manual requests still bypass the ambiguous circuit breaker during lockout.
+        VS.Presets:RequestDefaultAudioRefresh()
+        _G.AdvanceTime(0.5)
+        assert.are.equal(3, restarts)
+
+        -- After the lockout expires and recovery ends, ambiguous refreshes work again.
+        _G.AdvanceTime(4.0)
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(4, restarts)
+    end)
+
+    it("resets circuit-breaker state when followSystemDefaultAudio is toggled off", function()
+        availableDevices = nil
+        local baseRestart = _G.Sound_GameSystem_RestartSoundSystem
+        local emitEcho = true
+        _G.Sound_GameSystem_RestartSoundSystem = function()
+            baseRestart()
+            if emitEcho then
+                local token = testToken
+                _G.C_Timer.After(0.8, function()
+                    if token == testToken then FireEvent("SOUND_DEVICE_UPDATE") end
+                end)
+            end
+        end
+        EnableSync()
+
+        FireEvent("SOUND_DEVICE_UPDATE")
+        for _ = 1, 60 do
+            _G.AdvanceTime(0.1)
+        end
+        assert.are.equal(2, restarts)
+
+        -- Toggle off and back on during lockout to clear the circuit-breaker state.
+        emitEcho = false
+        _G.VolumeSlidersMMDB.automation.followSystemDefaultAudio = false
+        VS.Presets:RefreshEventState()
+        EnableSync()
+
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(3, restarts)
+    end)
+
+    it("filters a delayed SOUND_DEVICE_UPDATE right after end-of-recovery CVar restore", function()
+        availableDevices = nil
+        VS.session.baselineVolumes.Sound_MasterVolume = 0.4
+        EnableSync()
+
+        -- Path 1: preset/baseline recovery where a CVar drifts late and is restored at end of recovery.
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(1, restarts)
+
+        _G.AdvanceTime(1.5)
+        assert.is_true(VS.session.isHardwareColdBoot)
+        cvars.Sound_MasterVolume = "1"
+        _G.AdvanceTime(0.5)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal("0.4", cvars.Sound_MasterVolume)
+
+        _G.AdvanceTime(0.1)
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(3.0)
+        assert.are.equal(1, restarts)
+
+        -- Path 2: direct StartHardwareRecovery with stable mid-recovery ticks and late drift at end of recovery.
+        VS:StartHardwareRecovery(0.35, "Headset")
+        _G.AdvanceTime(0.5)
+        local writeAtTick1 = VS.session.lastAudioCvarWriteAt
+        assert.is_not_nil(writeAtTick1)
+        _G.AdvanceTime(1.0)
+        -- Stable ticks at 1.0s and 1.5s do not refresh lastAudioCvarWriteAt.
+        assert.are.equal(writeAtTick1, VS.session.lastAudioCvarWriteAt)
+
+        cvars.Sound_MasterVolume = "1"
+        _G.AdvanceTime(0.5)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal("0.35", cvars.Sound_MasterVolume)
+        assert.is_true(VS.session.lastAudioCvarWriteAt > writeAtTick1)
+
+        _G.AdvanceTime(0.1)
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(3.0)
+        assert.are.equal(1, restarts)
+    end)
+
+    it("filters a delayed SOUND_DEVICE_UPDATE after mid-recovery tick-2 CVar drift correction", function()
+        availableDevices = nil
+        VS.session.baselineVolumes.Sound_MasterVolume = 0.4
+        EnableSync()
+
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(1, restarts)
+        assert.is_true(VS.session.isHardwareColdBoot)
+
+        -- Tick 1 (+0.5s) restores baseline; simulate WoW drifting the CVar again before tick 2 (~1.0s).
+        _G.AdvanceTime(0.5)
+        _G.AdvanceTime(0.4)
+        assert.is_true(VS.session.isHardwareColdBoot)
+        assert.are.equal("0.4", cvars.Sound_MasterVolume)
+        cvars.Sound_MasterVolume = "1"
+
+        -- Tick 2 (+1.0s into recovery, past 0.75s echo suppression) corrects the drift.
+        _G.AdvanceTime(0.1)
+        assert.are.equal("0.4", cvars.Sound_MasterVolume)
+
+        -- A delayed SOUND_DEVICE_UPDATE ~0.05s later must be filtered by recentUserWrite.
+        _G.AdvanceTime(0.05)
+        FireEvent("SOUND_DEVICE_UPDATE")
+
+        _G.AdvanceTime(3.0)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal(1, restarts)
+    end)
+
+    it("treats 32-bit float CVar readbacks as unchanged during recovery and preserves rapid A -> B -> A", function()
+        availableDevices = nil
+        formatCVarValue = function(_, value)
+            if tonumber(value) == 0.4 then
+                return "0.40000000596046"
+            end
+            return tostring(value)
+        end
+
+        -- Direct StartHardwareRecovery: ticks 2, 3, and 4 must not rewrite or refresh lastAudioCvarWriteAt.
+        VS:StartHardwareRecovery(0.4, "Headset")
+        _G.AdvanceTime(0.5)
+        local directWriteAtTick1 = VS.session.lastAudioCvarWriteAt
+        assert.is_not_nil(directWriteAtTick1)
+        assert.are.equal("0.40000000596046", cvars.Sound_MasterVolume)
+
+        _G.AdvanceTime(0.5)
+        assert.are.equal(directWriteAtTick1, VS.session.lastAudioCvarWriteAt)
+        _G.AdvanceTime(0.5)
+        assert.are.equal(directWriteAtTick1, VS.session.lastAudioCvarWriteAt)
+        _G.AdvanceTime(0.5)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal(directWriteAtTick1, VS.session.lastAudioCvarWriteAt)
+
+        -- Follow System Default Audio rapid A -> B -> A with 32-bit float baseline readback.
+        VS.session.baselineVolumes.Sound_MasterVolume = 0.4
+        VS.session.lastAudioCvarWriteAt = nil
+        cvars.Sound_MasterVolume = "0.40000000596046"
+        EnableSync()
+
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        assert.are.equal(1, restarts)
+        assert.is_true(VS.session.isHardwareColdBoot)
+
+        _G.AdvanceTime(0.5)
+        local presetWriteAtTick1 = VS.session.lastAudioCvarWriteAt
+        assert.is_not_nil(presetWriteAtTick1)
+        assert.are.equal("0.40000000596046", cvars.Sound_MasterVolume)
+
+        _G.AdvanceTime(0.5)
+        assert.are.equal(presetWriteAtTick1, VS.session.lastAudioCvarWriteAt)
+
+        FireEvent("SOUND_DEVICE_UPDATE")
+        _G.AdvanceTime(0.5)
+        _G.AdvanceTime(0.5)
+        assert.is_false(VS.session.isHardwareColdBoot)
+        assert.are.equal(1, restarts)
+
+        _G.AdvanceTime(0.5)
+        assert.are.equal(2, restarts)
+
+        _G.AdvanceTime(2.0)
+        assert.are.equal(2, restarts)
+        assert.are.equal("0.40000000596046", cvars.Sound_MasterVolume)
     end)
 end)

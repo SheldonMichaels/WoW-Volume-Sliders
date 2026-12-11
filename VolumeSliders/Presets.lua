@@ -34,6 +34,7 @@ local table_sort = table.sort
 local string_lower = string.lower
 local math_max = math.max
 local math_min = math.min
+local math_abs = math.abs
 
 -------------------------------------------------------------------------------
 -- Module State
@@ -41,7 +42,10 @@ local math_min = math.min
 
 -- Frame for listening to zone transitions and audio changes.
 local DEFAULT_AUDIO_DEBOUNCE = 0.5
-local DEFAULT_AUDIO_COOLDOWN = 3.0
+local DEFAULT_AUDIO_ECHO_SUPPRESSION = 0.75
+local AMBIGUOUS_RESTART_WINDOW = 8.0
+local AMBIGUOUS_RESTART_LIMIT = 2
+local AMBIGUOUS_LOCKOUT_DURATION = 6.0
 -- An ID change can revert before debounce. Confirmed hardware changes and
 -- explicit requests must still run when the voice device list disappears.
 local refreshPriority = { event = 1, id = 2, hardware = 3, manual = 4 }
@@ -53,6 +57,8 @@ local defaultDeviceTicker
 local lastDefaultDeviceID = nil
 local lastDriverSignature = nil
 local suppressDefaultRefreshUntil = -1
+local ambiguousRestartTimes = {}
+local ambiguousLockoutUntil = -1
 local driverCheckDeadline
 local defaultAudioGeneration = 0
 
@@ -285,7 +291,7 @@ function VS.Presets:EvaluateAllPresets()
             end
         end
 
-        if current ~= finalVol then
+        if math_abs(current - finalVol) > 1e-4 then
             SetCurrentVolume(channel, finalVol)
         end
         
@@ -479,6 +485,35 @@ local function GetOutputDriverSignature()
     return table.concat(names, "\n")
 end
 
+local function PruneAmbiguousRestarts(now)
+    local cutoff = now - AMBIGUOUS_RESTART_WINDOW
+    local writeIdx = 1
+    for i = 1, #ambiguousRestartTimes do
+        if ambiguousRestartTimes[i] >= cutoff then
+            ambiguousRestartTimes[writeIdx] = ambiguousRestartTimes[i]
+            writeIdx = writeIdx + 1
+        end
+    end
+    for i = writeIdx, #ambiguousRestartTimes do
+        ambiguousRestartTimes[i] = nil
+    end
+end
+
+local function CanAllowAmbiguousRefresh(now)
+    if now < ambiguousLockoutUntil then
+        return false
+    end
+    PruneAmbiguousRestarts(now)
+    if #ambiguousRestartTimes >= AMBIGUOUS_RESTART_LIMIT then
+        ambiguousLockoutUntil = now + AMBIGUOUS_LOCKOUT_DURATION
+        for i = 1, #ambiguousRestartTimes do
+            ambiguousRestartTimes[i] = nil
+        end
+        return false
+    end
+    return true
+end
+
 local function RefreshDefaultAudio(generation)
     if generation ~= defaultAudioGeneration then return end
 
@@ -502,11 +537,20 @@ local function RefreshDefaultAudio(generation)
         return
     end
 
-    -- Record state and start the cooldown before restarting so synchronous or delayed
-    -- echoes from Sound_GameSystem_RestartSoundSystem() do not re-trigger a loop.
+    local now = GetTime()
+    if pendingRefreshReason == "event" then
+        if not CanAllowAmbiguousRefresh(now) then
+            pendingRefreshReason = nil
+            return
+        end
+        ambiguousRestartTimes[#ambiguousRestartTimes + 1] = now
+    end
+
+    -- Record state and start the immediate echo-suppression window before restarting so
+    -- synchronous or near-immediate echoes from Sound_GameSystem_RestartSoundSystem() do not loop.
     lastDefaultDeviceID = currentDefaultID
     lastDriverSignature = GetOutputDriverSignature()
-    suppressDefaultRefreshUntil = GetTime() + DEFAULT_AUDIO_COOLDOWN
+    suppressDefaultRefreshUntil = now + DEFAULT_AUDIO_ECHO_SUPPRESSION
     pendingRefreshReason = nil
 
     -- Protect baseline volumes before the restart can emit CVar updates.
@@ -522,6 +566,9 @@ local function ScheduleDefaultAudioRefresh(reason)
         if refreshPriority[reason] > refreshPriority[pendingRefreshReason] then
             pendingRefreshReason = reason
         end
+        return
+    end
+    if reason == "event" and not CanAllowAmbiguousRefresh(GetTime()) then
         return
     end
     local generation = defaultAudioGeneration
@@ -602,10 +649,10 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
         elseif CanRefreshDefaultAudio() then
             local now = GetTime()
             local recentUserWrite = VS.session.lastAudioCvarWriteAt and (now - VS.session.lastAudioCvarWriteAt) < 0.5
-            -- During cooldown only a distinct driver list warrants a deferred check.
+            -- During echo suppression only a distinct driver list warrants a deferred check.
             if now < suppressDefaultRefreshUntil then
                 if signatureChanged then RecheckDriversAfterCooldown(previousSignature, now) end
-            elseif signatureChanged or (not VS.session.isSettingInternal and not VS.session.isHardwareColdBoot and not recentUserWrite) then
+            elseif signatureChanged or (not VS.session.isSettingInternal and not recentUserWrite) then
                 ScheduleDefaultAudioRefresh(signatureChanged and "hardware" or "event")
             end
         end
@@ -818,7 +865,13 @@ function VS.Presets:RefreshEventState()
         lastDefaultDeviceID = nil
         lastDriverSignature = nil
         driverCheckDeadline = nil
-        suppressDefaultRefreshUntil = -1
+        if not VS.session.isHardwareColdBoot then
+            suppressDefaultRefreshUntil = -1
+        end
+        for i = 1, #ambiguousRestartTimes do
+            ambiguousRestartTimes[i] = nil
+        end
+        ambiguousLockoutUntil = -1
         presetFrame:UnregisterEvent("VOICE_CHAT_OUTPUT_DEVICES_UPDATED")
         presetFrame:UnregisterEvent("VOICE_CHAT_ACTIVE_OUTPUT_DEVICE_UPDATED")
     end

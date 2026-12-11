@@ -25,6 +25,7 @@ local math_max   = math.max
 local math_min   = math.min
 local math_ceil  = math.ceil
 local math_log   = math.log
+local math_abs   = math.abs
 local tonumber   = tonumber
 local tostring   = tostring
 local string_format = string.format
@@ -552,6 +553,7 @@ function VS:SetInternalAudioCVar(name, value)
     local sess = self.session
     local wasSettingInternal = sess.isSettingInternal
     sess.isSettingInternal = true
+    self:MarkAudioCvarWrite()
     SetCVar(name, value)
     sess.internalAudioCVarValues[name] = tonumber(GetCVar(name))
     sess.isSettingInternal = wasSettingInternal
@@ -695,7 +697,11 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName, restorePrese
         end
 
         sess.isSettingInternal = true
-        self:SetInternalAudioCVar("Sound_MasterVolume", target)
+        local targetNum = tonumber(target)
+        local currentNum = tonumber(GetCVar("Sound_MasterVolume"))
+        if targetNum and (not currentNum or math_abs(currentNum - targetNum) > 1e-4) then
+            self:SetInternalAudioCVar("Sound_MasterVolume", targetNum)
+        end
 
         -- Force UI Sync
         if self.sliders and self.sliders["Sound_MasterVolume"] then
