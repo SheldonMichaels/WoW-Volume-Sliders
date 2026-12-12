@@ -1,4 +1,13 @@
-# Changelog (v3.13.0)
+# Changelog (v3.13.1)
+
+## v3.13.1 — 2026-12-12
+
+### Fixed
+- Switching audio outputs keeps each device’s saved Master level separate from temporary preset boosts. Unmuting a microphone or voice channel set to zero keeps it at zero.
+- Moving a preset keeps its shortcuts, active state, manual volume adjustments and unsaved edits together. Back-to-back dungeon invitations now get their own volume boost timers.
+- The popup remembers its background and slider styles. Locking prevents resizing, and the lock tooltip updates as soon as you click.
+- The minimalist speaker closes the popup reliably. Resetting its position keeps your tint and scale. Changing a shortcut modifier keeps the selected mouse button.
+- Automation checkboxes stay in sync between the popup and settings. Slider changes update the affected channel without rebuilding the preset menu.
 
 ## v3.13.0 — 2026-12-10
 

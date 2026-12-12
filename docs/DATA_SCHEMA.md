@@ -24,8 +24,6 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
     // Window Dimensions & Positioning
     "windowWidth": "number",  // Default: 375 (Set when user resizes; nil = use VS.DEFAULT_WINDOW_WIDTH)
     "windowHeight": "number", // Default: 440 (Set when user resizes; nil = use VS.DEFAULT_WINDOW_HEIGHT)
-    "customX": "number",      // Default: nil (X coordinate for custom anchor; set when window is dragged)
-    "customY": "number",      // Default: nil (Y coordinate for custom anchor; set when window is dragged)
 
     // Background Color
     "bgColor": {
@@ -35,13 +33,13 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
       "a": "number"  // Default: 0.95 (Opacity 0.0 - 1.0)
     },
 
-    // Widget Styling Enums
-    "knobStyle": "string",  // Default: "Diamond" (Enum e.g., "Diamond", "Silver")
-    "arrowStyle": "string", // Default: "GoldPlusMinus" (Enum e.g., "GoldPlusMinus")
-    "titleColor": "string", // Default: "White" (Enum e.g., "White", "Gold")
-    "valueColor": "string", // Default: "Gold" (Enum e.g., "Gold")
-    "highColor": "string",  // Default: "White" (Enum e.g., "White")
-    "lowColor": "string",   // Default: "White" (Enum e.g., "White")
+    // Factory settings use names. The dropdowns store numeric selections.
+    "knobStyle": "string|number",  // Diamond (1), Silver (2)
+    "arrowStyle": "string|number", // GoldPlusMinus (1), gold arrows (2), silver arrows (3), silver plus/minus (4)
+    "titleColor": "string|number", // Default White. Gold = 1, White = 2 for all four colors.
+    "valueColor": "string|number", // Default Gold
+    "highColor": "string|number",  // Default White
+    "lowColor": "string|number",   // Default White
     "sampleSound": "number|string", // Default: 856 (SoundKit ID for slider chimes)
     "sampleSoundMinimap": "number|string", // Default: 856 (SoundKit ID for minimap chimes)
     "volumeDisplayFormat": "string" // Default: "percentage" (Enum: "percentage", "decimal", "decibel")
@@ -51,6 +49,9 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
   // 2. LAYOUT ORCHESTRATION & BINDINGS
   // ---------------------------------------------------------
   "layout": {
+    "customX": "number",      // Default: nil (X coordinate for custom anchor; set when window is dragged)
+    "customY": "number",      // Default: nil (Y coordinate for custom anchor; set when window is dragged)
+
     // Structural Ordering
     "sliderOrder": ["string"], // Default: VS.DEFAULT_CVAR_ORDER (Ordered array of CVar channel names)
     "footerOrder": ["string"], // Default: VS.DEFAULT_FOOTER_ORDER (Ordered array of footer visibility keys)
@@ -109,6 +110,7 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
     "showLfgPop": "boolean",         // Default: true (Shows LFG Pop Boost toggle in footer)
     "showZoneTriggers": "boolean",   // Default: false (Shows Zone Triggers toggle in footer)
     "showFishingSplash": "boolean",  // Default: false (Shows Fishing Splash Boost toggle in footer)
+    "showMinimapTooltip": "boolean", // Default: true (Enables/disables minimap icon tooltip)
     "showHelpText": "boolean",       // Default: true (Shows help instructions in header)
     "showEmoteSounds": "boolean",    // Default: false (Shows Emote Sounds toggle in footer)
     "showVoiceMode": "boolean"       // Default: false (Shows Voice Chat Mode toggle in footer)
@@ -156,19 +158,12 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
     "minimalistRadius": "number",  // Default: 10 (Radial offset if clamped)
     
     // Tooltip and Click Bindings specific to the Minimap Icon
-    "showMinimapTooltip": "boolean", // Default: true (Enables/disables minimap icon tooltip)
     "minimapTooltipOrder": [
       {
         "type": "string",   // "ChannelVolume", "MouseActions", "OutputDevice", "ActivePresets"
         "channel": "string" // Optional: specific CVar if type is "ChannelVolume"
       }
     ], // Default: {OutputDevice, MouseActions, ChannelVolume:Master, ActivePresets}
-    "minimapScrollBindings": {
-      "None": "string",  // Default: "Sound_MasterVolume" (Maps to CVar or "Disabled")
-      "Shift": "string", // Default: "Disabled"
-      "Ctrl": "string",  // Default: "Disabled"
-      "Alt": "string"    // Default: "Disabled"
-    },
     // Minimap-specific mouse click interactions.
     "mouseActions": [
       { 
@@ -184,7 +179,7 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
   // 6. HARDWARE SPECIFICS
   // ---------------------------------------------------------
   "hardware": {
-    // Stores preferred master volume per hardware output device name
+    // Master baseline by output name, before preset boosts or limits
     "deviceVolumes": {
       "[deviceName]": "number" // Default: {} (e.g., "Realtek Digital Output": 0.81)
     }
@@ -194,6 +189,8 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
   // 7. AUTOMATION & PRESETS
   // ---------------------------------------------------------
   "automation": {
+    // Both maps use numeric levels (0–1, except mic sensitivity at 0–100).
+    // For game audio, <channel>_Mute stores the enabled flag as "0" or "1".
     "persistedBaseline": {},           // Default: {} ({ [channel] = volume } The user's true intended volumes)
     "lastAppliedState": {},            // Default: {} ({ [channel] = volume } The last state written by EvaluateAllPresets)
     "enableTriggers": "boolean",       // Default: false (Master toggle for zone-triggered preset automation)
@@ -251,14 +248,13 @@ As of version 3.0.0, the monolithic flat-key structure has been deprecated in fa
 
 ## Transient State (VS.session)
 
-The following properties have been removed from the database and now live exclusively in the in-memory `VS.session` table:
-- `layoutDirty`
-- `originalVolumes`
-- `originalMutes`
+Runtime state includes layout invalidation, the active preset registry, manual overrides, activation order, baseline volumes and mutes, device recovery timers, and pending audio notifications. Login restores the appropriate baseline and manual activations from the saved maps. The legacy keys `originalVolumes` and `originalMutes` are discarded.
 
 ## Migration Contract (`Init.lua:Migrate_V1_to_V2`)
 
 Any V1 keys remaining in the root namespace are aggressively routed into their V2 namespaces and `nil`'d out upon `PLAYER_LOGIN`. Legacy automation parameters from the pre-preset era (e.g., `fishingTargetMaster`, `enableFishingSFX`) are purged unconditionally during migration to ensure a clean V2 namespace. Additionally, any existing legacy presets will automatically have previously non-existent channels ("Sound_GameplaySFX", "Sound_PingVolume", "Sound_EncounterWarningsVolume") added to their `.ignored` lists as `true` to prevent accidental volume zeroing upon migration.
+
+Legacy `minimapScrollBindings` entries become `minimap.mouseActions` entries unless the trigger is already assigned. Migration removes the old table.
 
 ## Migration Contract (`Init.lua:Migrate_V2_to_V3`)
 

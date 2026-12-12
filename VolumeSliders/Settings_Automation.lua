@@ -1,5 +1,11 @@
+-------------------------------------------------------------------------------
+-- Settings_Automation.lua
+-- Preset editor and controls shared with the popup and minimap shortcuts.
+-------------------------------------------------------------------------------
 local addonName, VS = ...
 
+--- Builds the Automation panel and its unsaved preset working copy.
+-- @param parentFrame Frame Settings category canvas.
 function VS:CreateAutomationSettingsContents(parentFrame)
     --- @type VolumeSlidersDB
     local db = VolumeSlidersMMDB
@@ -43,6 +49,7 @@ function VS:CreateAutomationSettingsContents(parentFrame)
 
     enableCheck:SetScript("OnClick", function(self)
         db.automation.enableTriggers = self:GetChecked()
+        VS:RefreshAutomationChecks()
         if VS.Presets and VS.Presets.RefreshEventState then
             VS.Presets:RefreshEventState()
         end
@@ -58,6 +65,7 @@ function VS:CreateAutomationSettingsContents(parentFrame)
 
     fishingCheck:SetScript("OnClick", function(self)
         db.automation.enableFishingVolume = self:GetChecked()
+        VS:RefreshAutomationChecks()
         if VS.Fishing and VS.Fishing.Initialize then
             VS.Fishing:Initialize()
         end
@@ -73,6 +81,7 @@ function VS:CreateAutomationSettingsContents(parentFrame)
 
     lfgCheck:SetScript("OnClick", function(self)
         db.automation.enableLfgVolume = self:GetChecked()
+        VS:RefreshAutomationChecks()
         if VS.LFGQueue and VS.LFGQueue.Initialize then
             VS.LFGQueue:Initialize()
         end
@@ -113,6 +122,17 @@ function VS:CreateAutomationSettingsContents(parentFrame)
     followDefaultNote:SetJustifyH("LEFT")
     followDefaultNote:SetTextColor(0.75, 0.75, 0.75)
     followDefaultNote:SetText("Requires WoW Audio set to System Default in Settings")
+
+    --- Sync only the shared checkboxes. Reloading the editor would discard unsaved edits.
+    function VS:RefreshAutomationChecks()
+        local auto = db.automation
+        enableCheck:SetChecked(auto.enableTriggers == true)
+        fishingCheck:SetChecked(auto.enableFishingVolume == true)
+        lfgCheck:SetChecked(auto.enableLfgVolume == true)
+        if VS.triggerCheck then VS.triggerCheck:SetChecked(auto.enableTriggers == true) end
+        if VS.fishingCheck then VS.fishingCheck:SetChecked(auto.enableFishingVolume == true) end
+        if VS.lfgCheck then VS.lfgCheck:SetChecked(auto.enableLfgVolume == true) end
+    end
 
     local separator1 = contentFrame:CreateTexture(nil, "ARTWORK")
     separator1:SetHeight(1)
@@ -168,6 +188,7 @@ function VS:CreateAutomationSettingsContents(parentFrame)
         end
     end
 
+    --- Refresh both profile menus after edits or changes to the preset order.
     function VS:RefreshAutomationProfiles()
         fishingDropdown:SetupMenu(function(dropdown, rootDescription)
             PopulateAutomationDropdown(dropdown, rootDescription, "fishingPresetIndex")
@@ -207,7 +228,7 @@ function VS:CreateAutomationSettingsContents(parentFrame)
     presetInfoBody:SetWidth(540)
     presetInfoBody:SetJustifyH("LEFT")
     presetInfoBody:SetWordWrap(true)
-    presetInfoBody:SetText("Presets set volume levels and can optionally mute specific channels. Zone automations apply and restore presets automatically as you move. Manual presets (from the main window dropdown or minimap hotkeys) work as toggles: the first activation applies the preset, and a second activation restores your previous values if nothing has changed in between.")
+    presetInfoBody:SetText("Presets set volume levels and can optionally mute specific channels. Zone automations apply and restore presets automatically as you move. Manual presets (from the main window dropdown or minimap hotkeys) work as toggles: turning one off reveals the other active presets and your own levels.")
 
     ---------------------------------------------------------------------------
     -- Preset Management State & CRUD
@@ -535,6 +556,8 @@ function VS:CreateAutomationSettingsContents(parentFrame)
         local sess = VS.session
         if sess then
             ShiftMap(sess.activeRegistry and sess.activeRegistry.manual)
+            -- A moved zone is still active. Keep its slot aligned for the next zone comparison.
+            ShiftMap(sess.activeRegistry and sess.activeRegistry.zone)
             ShiftMap(sess.manualActivationTimes)
         end
         ShiftMap(db.automation.activeManualPresets)
@@ -551,6 +574,22 @@ function VS:CreateAutomationSettingsContents(parentFrame)
             if slider.RefreshValue then
                 slider:RefreshValue()
             end
+        end
+    end
+
+    local function UpdateEditorButtons()
+        if currentSelectedIndex then
+            btnSave:Enable()
+            btnCopy:Enable()
+            btnDelete:Enable()
+            if currentSelectedIndex > 1 then btnMoveUp:Enable() else btnMoveUp:Disable() end
+            if currentSelectedIndex < #db.automation.presets then btnMoveDown:Enable() else btnMoveDown:Disable() end
+        else
+            btnSave:Enable()
+            btnCopy:Disable()
+            btnDelete:Disable()
+            btnMoveUp:Disable()
+            btnMoveDown:Disable()
         end
     end
 
@@ -577,19 +616,7 @@ function VS:CreateAutomationSettingsContents(parentFrame)
 
         RefreshSliderUI()
 
-        if currentSelectedIndex then
-            btnSave:Enable()
-            btnCopy:Enable()
-            btnDelete:Enable()
-            if currentSelectedIndex > 1 then btnMoveUp:Enable() else btnMoveUp:Disable() end
-            if currentSelectedIndex < #db.automation.presets then btnMoveDown:Enable() else btnMoveDown:Disable() end
-        else
-            btnSave:Enable()
-            btnCopy:Disable()
-            btnDelete:Disable()
-            btnMoveUp:Disable()
-            btnMoveDown:Disable()
-        end
+        UpdateEditorButtons()
     end
 
     --- Deep-copies a DB preset into the working state for editing.
@@ -798,72 +825,30 @@ function VS:CreateAutomationSettingsContents(parentFrame)
         end
     end)
 
-    local function SwapPresets(idxA, idxB)
-        -- Swap pointers for automation
-        local keys = {"fishingPresetIndex", "lfgPresetIndex"}
-        for _, key in ipairs(keys) do
-            if db.automation[key] == idxA then
-                db.automation[key] = idxB
-            elseif db.automation[key] == idxB then
-                db.automation[key] = idxA
-            end
-        end
+    -- Use the same reference remapping as Save. Only move the saved object,
+    -- leaving unsaved name, priority, zone and slider edits in the editor.
+    local function MoveSelectedPreset(offset)
+        if not currentSelectedIndex then return end
+        local presets = db.automation.presets
+        local destination = currentSelectedIndex + offset
+        if destination < 1 or destination > #presets then return end
 
-        local function SwapMap(map)
-            if not map then return end
-            local tempVal = map[idxA]
-            map[idxA] = map[idxB]
-            map[idxB] = tempVal
-        end
-        
-        local sess = VS.session
-        if sess then
-            if sess.activeRegistry then SwapMap(sess.activeRegistry["manual"]) end
-            SwapMap(sess.manualActivationTimes)
-        end
-        if db.automation then SwapMap(db.automation.activeManualPresets) end
-
-        local temp = db.automation.presets[idxA]
-        db.automation.presets[idxA] = db.automation.presets[idxB]
-        db.automation.presets[idxB] = temp
-
-        if db.minimap and db.minimap.mouseActions then
-            for _, action in ipairs(db.minimap.mouseActions) do
-                if action.effect == "TOGGLE_PRESET" and action.stringTarget then
-                    local idx = tonumber(action.stringTarget)
-                    if idx == idxA then
-                        action.stringTarget = tostring(idxB)
-                    elseif idx == idxB then
-                        action.stringTarget = tostring(idxA)
-                    end
-                end
-            end
-        end
-
+        ShiftAutomationIndexes(currentSelectedIndex, destination)
+        local moved = table.remove(presets, currentSelectedIndex)
+        table.insert(presets, destination, moved)
+        currentSelectedIndex = destination
+        VS.PresetWorkingState.index = destination
+        inputListOrder:SetText(tostring(destination))
         RefreshDropdown()
+        UpdateEditorButtons()
 
         if VS.Presets and VS.Presets.RefreshEventState then VS.Presets:RefreshEventState() end
         if VS.RefreshPopupDropdown then VS.RefreshPopupDropdown() end
         PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
     end
 
-    btnMoveUp:SetScript("OnClick", function()
-        if currentSelectedIndex and currentSelectedIndex > 1 then
-            SwapPresets(currentSelectedIndex, currentSelectedIndex - 1)
-            currentSelectedIndex = currentSelectedIndex - 1
-            VS.PresetWorkingState.index = currentSelectedIndex
-            UpdateFormFromWorkingState()
-        end
-    end)
-
-    btnMoveDown:SetScript("OnClick", function()
-        if currentSelectedIndex and currentSelectedIndex < #db.automation.presets then
-            SwapPresets(currentSelectedIndex, currentSelectedIndex + 1)
-            currentSelectedIndex = currentSelectedIndex + 1
-            VS.PresetWorkingState.index = currentSelectedIndex
-            UpdateFormFromWorkingState()
-        end
-    end)
+    btnMoveUp:SetScript("OnClick", function() MoveSelectedPreset(-1) end)
+    btnMoveDown:SetScript("OnClick", function() MoveSelectedPreset(1) end)
 
     -- Initialize View
     btnSave:Disable()

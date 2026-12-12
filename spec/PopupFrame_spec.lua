@@ -6,6 +6,7 @@ require("spec.setup")
 describe("PopupFrame behavioral tests", function()
     local master = "Sound_MasterVolume"
     local VS, presetFrame, brokerFrame, automation, zone
+    local previousCount, previousName, previousDriver
     local pendingMasterUpdates
     local previousSetCVar, previousMaster, previousGetTime
     local previousRealZone, previousSubZone, previousMinimapZone
@@ -60,7 +61,7 @@ describe("PopupFrame behavioral tests", function()
                 isLocked = false,
             },
             appearance = {
-                bgColor = { r = 0.05, g = 0.05, b = 0.05, a = 0.95 }
+                bgColor = { r = 0.2, g = 0.3, b = 0.4, a = 0.25 }
             },
             channels = {}, layout = {}, voice = {}, minimap = {}, automation = { presets = {} }, hardware = {}
         }
@@ -72,6 +73,8 @@ describe("PopupFrame behavioral tests", function()
         _G.GetMinimapZoneText = _G.GetSubZoneText
 
         brokerFrame, pendingMasterUpdates = nil, nil
+        previousCount, previousName = Sound_GameSystem_GetNumOutputDrivers, Sound_GameSystem_GetOutputDriverNameByIndex
+        previousDriver = GetCVar("Sound_OutputDriverIndex")
         previousGetTime = GetTime
         previousSetCVar, previousMaster = SetCVar, GetCVar(master)
         _G.SetCVar = function(name, value)
@@ -90,16 +93,13 @@ describe("PopupFrame behavioral tests", function()
         local addonName = "VolumeSliders"
         local addonTable = {
             sliders = {},
-            ApplySliderAppearance = function() end,
-            ApplyWindowBackground = function() end,
-            UpdateAppearance = function() end,
-            FlagLayoutDirty = function() end,
         }
 
         -- Mocking shared logic for PopupFrame loading
         local coreChunk = loadfile("VolumeSliders/Core.lua")
         coreChunk(addonName, addonTable)
 
+        assert(loadfile("VolumeSliders/Appearance.lua"))(addonName, addonTable)
         local widgetsChunk = loadfile("VolumeSliders/SliderWidgets.lua")
         widgetsChunk(addonName, addonTable)
 
@@ -119,6 +119,8 @@ describe("PopupFrame behavioral tests", function()
     after_each(function()
         _G.SetCVar = previousSetCVar
         _G.GetTime = previousGetTime
+        _G.Sound_GameSystem_GetNumOutputDrivers, _G.Sound_GameSystem_GetOutputDriverNameByIndex = previousCount, previousName
+        SetCVar("Sound_OutputDriverIndex", previousDriver)
         SetCVar(master, previousMaster)
         _G.GetRealZoneText, _G.GetSubZoneText, _G.GetMinimapZoneText = previousRealZone, previousSubZone, previousMinimapZone
     end)
@@ -218,20 +220,40 @@ describe("PopupFrame behavioral tests", function()
         assert.are.equal("Unlocked", lockBtn:GetText())
     end)
 
-    it("should apply background color correctly", function()
-        -- AddonTable setup usually happens in Core/Init
-        VS.windowBg = VS.container:CreateTexture()
+    it("refreshes the lock tooltip on click only while the button owns it", function()
+        local button = _G.VolumeSlidersFrameLockButton
+        local tooltip = _G.GameTooltip
+        local owner, text
+        finally(function() _G.GameTooltip = tooltip end)
+        _G.GameTooltip = {
+            SetOwner = function(_, frame) owner = frame end,
+            GetOwner = function() return owner end,
+            SetText = function(_, value) text = value end,
+            Show = function() end,
+        }
+        button:GetScript("OnClick")(button)
+        button:GetScript("OnEnter")(button)
+        assert.matches("Window Locked", text)
+        button:GetScript("OnClick")(button)
+        assert.matches("Window Unlocked", text)
+        owner, text = VS.container, "Unrelated"
+        button:GetScript("OnClick")(button)
+        assert.equal("Unrelated", text)
+    end)
 
-        -- Mocking the logic from Appearance.lua because we are testing PopupFrame's integration
-        VS.ApplyWindowBackground = function(self)
-            local db = _G.VolumeSlidersMMDB
-            self.windowBg:SetColorTexture(db.appearance.bgColor.r, db.appearance.bgColor.g, db.appearance.bgColor.b, db.appearance.bgColor.a)
-        end
+    it("applies the saved color and opacity on first construction", function()
+        assert.same({0.2, 0.3, 0.4, 0.25}, {VS.windowBg.r, VS.windowBg.g, VS.windowBg.b, VS.windowBg.a})
+    end)
 
-        VS:ApplyWindowBackground()
-
-        assert.are.equal(0.05, VS.windowBg.r)
-        assert.are.equal(0.95, VS.windowBg.a)
+    it("lets the minimalist icon close the popup on mouse up", function()
+        loadMasterBroker()
+        VS:CreateMinimalistButton()
+        local button = VS.minimalistButton
+        button.IsMouseOver = function() return true end
+        VS.container:GetScript("OnEvent")(VS.container, "GLOBAL_MOUSE_DOWN", "LeftButton")
+        assert.is_true(VS.container:IsShown())
+        button:GetScript("OnMouseUp")(button, "LeftButton")
+        assert.is_false(VS.container:IsShown())
     end)
 
     it("should flag layout dirty on size changed", function()
@@ -243,39 +265,13 @@ describe("PopupFrame behavioral tests", function()
         assert.spy(flagSpy).was_called()
     end)
 
-    it("should update preset dropdown label on selection", function()
-        -- 1. Setup a mock preset
-        _G.VolumeSlidersMMDB.automation.presets = {
-            { name = "Test Preset", volumes = { ["Sound_MasterVolume"] = 0.5 } }
-        }
-        VS.session.activeRegistry.manual = {}
-
-        -- 2. Mock GetActivePresetsButtonText
-        local originalGetText = VS.Presets.GetActivePresetsButtonText
-        VS.Presets.GetActivePresetsButtonText = function()
-            if VS.session.activeRegistry.manual and VS.session.activeRegistry.manual[1] then
-                return "Test Preset"
-            end
-            return "Presets"
-        end
-
-        -- 3. Spy on the FontString:SetText
-        local setTextSpy = spy.on(VS.presetDropdown.Text, "SetText")
-
-        -- 4. Trigger refresh (imitates window opening)
+    it("updates the preset label through actual menu selections", function()
+        automation.presets = { { name = "Test Preset", volumes = { [master] = 0.5 } } }
         VS.RefreshPopupDropdown()
-        assert.spy(setTextSpy).was_called_with(VS.presetDropdown.Text, "Presets")
-
-        -- 5. Select the preset (simulated)
-        VS.session.activeRegistry.manual[1] = _G.VolumeSlidersMMDB.automation.presets[1]
-        VS.RefreshPopupDropdown()
-
-        local match = require("luassert.match")
-        assert.spy(setTextSpy).was_called_with(match._, "Test Preset")
-
-        -- Cleanup
-        VS.Presets.GetActivePresetsButtonText = originalGetText
-        setTextSpy:revert()
+        VS.presetDropdown:SelectMenuButton(2)
+        assert.equal("Test Preset", VS.presetDropdown.Text:GetText())
+        VS.presetDropdown:SelectMenuButton(2)
+        assert.equal("Presets", VS.presetDropdown.Text:GetText())
     end)
 
     it("updates the popup preset label immediately on entering and leaving a matching zone", function()
@@ -366,6 +362,22 @@ describe("PopupFrame behavioral tests", function()
         assert.equal("73%", VS.VolumeSlidersObject.text)
     end)
 
+    it("tracks idle external music changes and master mute in the popup and icon", function()
+        loadMasterBroker()
+        local music = "Sound_MusicVolume"
+        local oldMusic, oldMute = GetCVar(music), GetCVar("Sound_EnableAllSound")
+        VS.UpdateMiniMapVolumeIcon = spy.new(function() end)
+        SetCVar(music, 0.85)
+        fireEvent(presetFrame, "CVAR_UPDATE", music, "0.85")
+        SetCVar("Sound_EnableAllSound", 0)
+        fireEvent(presetFrame, "CVAR_UPDATE", "Sound_EnableAllSound", "0")
+        SetCVar(music, oldMusic)
+        SetCVar("Sound_EnableAllSound", oldMute)
+        assert.equal("85%", VS.sliders[music].valueText:GetText())
+        assert.is_true(VS.sliders[master].muteCheck:GetChecked())
+        assert.spy(VS.UpdateMiniMapVolumeIcon).was_called(1)
+    end)
+
     it("updates the popup preset label when fishing starts and stops", function()
         automation.enableFishingVolume = true
         automation.fishingPresetIndex = 1
@@ -420,6 +432,51 @@ describe("PopupFrame behavioral tests", function()
         assert.spy(setTextSpy).was_called_with(VS.presetDropdown, "Resizing")
 
         setTextSpy:revert()
+    end)
+
+    it("keeps the headset baseline when a boost ends or a music-only preset starts", function()
+        local db = VolumeSlidersMMDB
+        automation.enableDeviceVolumes = true
+        db.hardware.deviceVolumes = { Headset = 0.25 }
+        _G.Sound_GameSystem_GetNumOutputDrivers = function() return 2 end
+        _G.Sound_GameSystem_GetOutputDriverNameByIndex = function(index)
+            return index == 0 and "Speakers" or "Headset"
+        end
+        SetCVar("Sound_OutputDriverIndex", 0)
+        VS:SyncBaseline(master, 0.75)
+        local boost = {name = "Boost", volumes = { [master] = 0.95 }}
+        VS.Presets:TogglePreset(boost, 1)
+        local dropdown = VS.outputDropdown
+        dropdown:GetScript("OnClick")(dropdown)
+        local headset = dropdown.list.buttons[2]
+        headset:GetScript("OnClick")(headset)
+        _G.AdvanceTime(2)
+        assert.equal(0.75, db.hardware.deviceVolumes.Speakers)
+        assert.equal(0.25, automation.persistedBaseline[master])
+        assert.equal(0.95, tonumber(GetCVar(master)))
+        VS.Presets:TogglePreset(boost, 1)
+        assert.equal(0.25, tonumber(GetCVar(master)))
+        VS.Presets:TogglePreset({name = "Music", volumes = {Sound_MusicVolume = 0.3}}, 2)
+        assert.equal(0.25, tonumber(GetCVar(master)))
+    end)
+
+    it("refreshes just the edited slider without rebuilding menus or repositioning the icon", function()
+        local preset = { name = "Boost", volumes = { [master] = 0.75 } }
+        automation.presets = {preset}
+        VS.Presets:TogglePreset(preset, 1)
+        local build = spy.on(VS.presetDropdown, "GenerateMenu")
+        local refresh = spy.on(VS.sliders[master], "RefreshValue")
+        VS.UpdateMiniMapVolumeIcon = spy.new(function() end)
+        local slider = VS.sliders.Sound_MusicVolume
+        slider:GetScript("OnValueChanged")(slider, 0.65)
+        assert.equal("35%", slider.valueText:GetText())
+        assert.spy(refresh).was_not_called()
+        local masterSlider = VS.sliders[master]
+        masterSlider:GetScript("OnValueChanged")(masterSlider, 0.6)
+        assert.equal("40%", masterSlider.valueText:GetText())
+        assert.spy(build).was_not_called()
+        assert.spy(VS.UpdateMiniMapVolumeIcon).was_not_called()
+        assert.equal("Boost", VS.presetDropdown.Text:GetText())
     end)
 
     it("restores the Master slider value text when SetMasterSliderLocked unlocks", function()

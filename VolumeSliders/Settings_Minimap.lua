@@ -122,8 +122,6 @@ function VS:CreateMinimapSettingsContents(parentFrame)
         VolumeSlidersMMDB.minimap.minimalistOffsetY = -5
         VolumeSlidersMMDB.minimap.minimalistAngle = 225
         VolumeSlidersMMDB.minimap.minimalistRadius = 10
-        VolumeSlidersMMDB.minimap.iconScale = 1.0
-        VolumeSlidersMMDB.minimap.iconColor = { r = 1, g = 1, b = 1, a = 1 }
         if VS.RefreshMinimapSettingsUI then VS.RefreshMinimapSettingsUI() end
         if VS.UpdateMinimapVisuals then VS:UpdateMinimapVisuals() end
     end)

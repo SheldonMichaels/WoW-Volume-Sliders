@@ -6,6 +6,6 @@ return {
   default = {
     pattern = "_spec.lua",
     lpath = "VolumeSliders/?.lua;;",
-    helper = "spec/setup.lua"
+    helper = "spec.setup"
   }
 }

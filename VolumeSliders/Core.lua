@@ -74,7 +74,7 @@ VS.session = {
     layoutDirty = true,
     
     -- UNIFIED STATE STACK:
-    -- baselineVolumes[channel] = user intended volume (0.0-1.0)
+    -- Baselines use 0–1 except for the native 0–100 mic sensitivity threshold.
     baselineVolumes = {},
     -- baselineMutes[channel] = user intended enabled state ("0" or "1")
     baselineMutes = {},
@@ -151,7 +151,6 @@ VS.CONTENT_PADDING_BOTTOM = 15
 VS.MIN_SLIDER_SPACING_TITLED   = -5   -- Floor when titles are shown (wider columns)
 VS.MIN_SLIDER_SPACING_UNTITLED = -20  -- Floor when titles are hidden (narrower columns)
 VS.MIN_SLIDER_TRACK_HEIGHT = 60  -- Minimum px for slider track height
-VS.RESIZE_HANDLE_THICKNESS = 6   -- Edge handle hit area width/height
 
 -- Default window dimensions (initial size before user resizes).
 VS.DEFAULT_WINDOW_WIDTH  = 375
@@ -210,10 +209,11 @@ VS.DEFAULT_FOOTER_ORDER = {
 -- See docs/DATA_SCHEMA.md for the current persisted schema.
 -------------------------------------------------------------------------------
 --- @class VolumeSlidersAutomation
---- @field persistedBaseline table<string, number>
---- @field lastAppliedState table<string, number>
+--- @field persistedBaseline table<string, number|string>
+--- @field lastAppliedState table<string, number|string>
 --- @field presets table
 --- @field activeManualPresets table<number, number>
+--- @field enableDeviceVolumes boolean
 --- @field enableTriggers boolean
 --- @field enableFishingVolume boolean
 --- @field enableLfgVolume boolean
@@ -342,6 +342,18 @@ VS.DEFAULT_DB = {
     
     voice = {},
 }
+
+-- The factory defaults use names, while the settings dropdowns save numeric IDs.
+-- Resolve at read time so both existing representations remain valid.
+local styleIDs = { Diamond = 1, Silver = 2, GoldPlusMinus = 1, Gold = 1, White = 2 }
+
+--- Returns the numeric selection shared by the renderer and the settings menus.
+-- @param key string Appearance setting name.
+-- @return number
+function VS:GetStyleID(key)
+    local value = VolumeSlidersMMDB.appearance[key]
+    return tonumber(value) or styleIDs[value] or styleIDs[self.DEFAULT_DB.appearance[key]]
+end
 
 local function copyArray(arr)
     local newArr = {}
@@ -481,7 +493,7 @@ function VS:AdjustVolume(delta, customStep, cvar)
     local voice = VolumeSlidersMMDB.voice
     local muted = setVoiceVolume and voice["MuteState_" .. targetCVar]
     if setVoiceVolume and current == nil then return end
-    if muted then current = (voice["SavedVol_" .. targetCVar] or 100) / 100 end
+    if muted then current = (voice["SavedVol_" .. targetCVar] or 0) / 100 end
     current = current or 1
 
     -- Logic: If no custom step is provided, use dynamic increments based on volume level and modifiers.
@@ -561,7 +573,7 @@ end
 
 --- Centralized dispatcher for synchronizing the volume baseline and manual overrides.
 -- @param channel string CVar name or Voice Chat identifier.
--- @param value number|string New volume level (0.0-1.0) OR mute state ("0"/"1").
+-- @param value number|string Normalized level, native mic sensitivity (0–100), or enable flag ("0"/"1").
 -- @param isVoiceMuteToggle boolean Optional. True if this call originated from a Voice Chat mute checkbox.
 function VS:SyncBaseline(channel, value, isVoiceMuteToggle)
     local sess = self.session
@@ -598,27 +610,13 @@ function VS:SyncBaseline(channel, value, isVoiceMuteToggle)
         end
     end
 
-    -- If any presets are active, this user action constitutes a "Manual Override"
-    local anyActive = false
-    for _, typeTable in pairs(sess.activeRegistry) do
-        for _, _ in pairs(typeTable) do
-            anyActive = true
-        end
-        if anyActive then break end
-    end
-
-    if not anyActive then
-        return
-    end
+    if not self.Presets or not self.Presets:HasActivePresets() then return end
 
     if not isMuteCVar and not isVoiceMuteToggle then
         sess.manualOverrides[targetChannel] = true
     end
 
-    -- Trigger re-evaluation of the entire stack to merge this new baseline.
-    if VS.Presets and VS.Presets.EvaluateAllPresets then
-        VS.Presets:EvaluateAllPresets()
-    end
+    self.Presets:EvaluateAllPresets(targetChannel, isMuteCVar)
 end
 
 --- Safely cancels any active hardware recovery tickers and clears gating flags.
@@ -687,12 +685,26 @@ function VS:StartHardwareRecovery(targetVolume, optionalDeviceName, restorePrese
         end
     end
 
+    -- Device memory supplies the new base level beneath active presets.
+    -- SyncBaseline would treat this as a slider override and defeat those presets.
+    if not restorePresetState and db.automation.enableDeviceVolumes and tonumber(target) then
+        sess.baselineVolumes.Sound_MasterVolume = tonumber(target)
+        db.automation.persistedBaseline = db.automation.persistedBaseline or {}
+        db.automation.persistedBaseline.Sound_MasterVolume = tonumber(target)
+    end
+
     -- Persistent UI and CVar application tracker.
     local function Apply()
         if restorePresetState then
             if GetCVar("Sound_OutputDriverIndex") == "0" then
                 self.Presets:EvaluateAllPresets()
             end
+            return
+        end
+
+        if self.Presets and self.Presets:HasActivePresets() then
+            -- Re-evaluate on each tick in case an active boost ends during the switch.
+            self.Presets:EvaluateAllPresets()
             return
         end
 
@@ -793,13 +805,13 @@ function VS:DisableCheckboxHoverBackground(check)
     check:SetScript("OnLeave", nil)
 end
 
---- Set a texture to display a Blizzard atlas rotated 90Â° clockwise.
+--- Set a texture to display a Blizzard atlas rotated 90° clockwise.
 ---
 --- Blizzard's slider atlas assets are designed for horizontal use.  This
 --- addon repurposes them for vertical sliders by rotating the texture
 --- coordinates.  The function:
 ---   1. Retrieves the atlas sub-region from the master texture.
----   2. Remaps the four UV corners so the image renders rotated 90Â° CW.
+---   2. Remaps the four UV corners so the image renders rotated 90° CW.
 ---   3. Swaps width/height so the rotated piece has the correct dimensions.
 ---
 --- @param tex        Texture   The texture object to modify.
@@ -813,13 +825,13 @@ function VS:SetAtlasRotated90CW(tex, atlasName)
     local L, R = info.leftTexCoord, info.rightTexCoord
     local T, B = info.topTexCoord, info.bottomTexCoord
 
-    -- Apply the atlas texture file, then remap UVs for a 90Â° CW rotation.
+    -- Apply the atlas texture file, then remap UVs for a 90° CW rotation.
     tex:SetTexture(info.file)
     tex:SetTexCoord(
-        L, B,   -- Upper-left  â† original Bottom-left
-        R, B,   -- Upper-right â† original Bottom-right
-        L, T,   -- Lower-left  â† original Top-left
-        R, T    -- Lower-right â† original Top-right
+        L, B,   -- Upper-left  ← original Bottom-left
+        R, B,   -- Upper-right ← original Bottom-right
+        L, T,   -- Lower-left  ← original Top-left
+        R, T    -- Lower-right ← original Top-right
     )
 
     -- Swap dimensions: original width becomes height and vice-versa.
@@ -907,7 +919,11 @@ function VS:ProcessMinimapAction(triggerStr, clickedFrame, delta)
             elseif eff == "TOGGLE_TRIGGERS" then
                 db.automation.enableTriggers = not db.automation.enableTriggers
                 if VS.Presets and VS.Presets.RefreshEventState then VS.Presets:RefreshEventState() end
-                if VS.triggerCheck then VS.triggerCheck:SetChecked(db.automation.enableTriggers) end
+                if VS.RefreshAutomationChecks then
+                    VS:RefreshAutomationChecks()
+                elseif VS.triggerCheck then
+                    VS.triggerCheck:SetChecked(db.automation.enableTriggers)
+                end
                 PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
             elseif eff == "SCROLL_VOLUME" then
                 local channel = action.stringTarget or "Sound_MasterVolume"

@@ -425,12 +425,12 @@ end
 -------------------------------------------------------------------------------
 function VS:UpdateAppearance()
     local db = VolumeSlidersMMDB
-    local knobSelected  = db.appearance.knobStyle or 1
-    local arrowSelected = db.appearance.arrowStyle or 1
-    local titleSelected = db.appearance.titleColor or 1
-    local valueSelected = db.appearance.valueColor or 1
-    local highSelected  = db.appearance.highColor or 2
-    local lowSelected   = db.appearance.lowColor or 2
+    local knobSelected = self:GetStyleID("knobStyle")
+    local arrowSelected = self:GetStyleID("arrowStyle")
+    local titleSelected = self:GetStyleID("titleColor")
+    local valueSelected = self:GetStyleID("valueColor")
+    local highSelected = self:GetStyleID("highColor")
+    local lowSelected = self:GetStyleID("lowColor")
 
     -- Dynamically resize the main popup frame if it exists
     -- Performance: Only recalculate anchors/geometry if the layout is flagged as dirty.

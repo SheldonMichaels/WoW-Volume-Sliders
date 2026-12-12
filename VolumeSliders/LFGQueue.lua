@@ -21,9 +21,6 @@ VS.LFGQueue = {}
 -------------------------------------------------------------------------------
 -- Localized Globals
 -------------------------------------------------------------------------------
-local GetCVar = GetCVar
-local SetCVar = SetCVar
-local tonumber = tonumber
 local GetLFGQueueStats = GetLFGQueueStats
 local GetLFGProposal = GetLFGProposal
 local NUM_LE_LFG_CATEGORYS = _G.NUM_LE_LFG_CATEGORYS or 5
@@ -36,6 +33,7 @@ lfgFrame:Hide()
 
 -- Flag to track if we currently have an override active
 local isVolumeOverridden = false
+local restoreTimer
 
 -------------------------------------------------------------------------------
 -- Logic Implementation
@@ -62,6 +60,10 @@ end
 
 --- Signals the Preset engine to deactivate the LFG automation state.
 local function RestoreVolumes()
+    if restoreTimer then
+        restoreTimer:Cancel()
+        restoreTimer = nil
+    end
     if not isVolumeOverridden then return end
     isVolumeOverridden = false
     VS.Presets:SetStateActive("lfg", false)
@@ -121,19 +123,16 @@ hooksecurefunc("PlaySound", function(soundID)
     local ok, isLfgPop = pcall(function() return soundID == SOUNDKIT.READY_CHECK end)
     if not ok or not isLfgPop then return end
 
-    if VolumeSlidersMMDB.automation.enableLfgVolume then
+    if VolumeSlidersMMDB.automation and VolumeSlidersMMDB.automation.enableLfgVolume then
         -- Only boost if we have an active queue proposal specifically popping.
         -- Do not use IsPlayerQueued() here, as that returns true while merely waiting
         -- in the queue, which would accidentally boost party /readycheck sounds.
         if GetLFGProposal and GetLFGProposal() then
-            -- Make sure we apply volumes IMMEDIATELY before the sound system processes the request
             ApplyLFGVolumes()
 
-            -- Automatically restore the volume after the sound finishes playing (approx 4.5 seconds).
-            -- This prevents the volume from staying boosted indefinitely while the proposal sits open.
-            -- If the user clicks accept/decline early, the existing event hooks will safely
-            -- pre-empt this and the RestoreVolumes flag check will just swallow the redundant timer execution.
-            C_Timer.After(4.5, RestoreVolumes)
+            -- Cancel the preceding timeout so a quick requeue gets its full boost.
+            if restoreTimer then restoreTimer:Cancel() end
+            restoreTimer = C_Timer.NewTimer(4.5, RestoreVolumes)
         end
     end
 end)

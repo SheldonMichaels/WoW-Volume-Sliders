@@ -41,6 +41,53 @@ describe("VolumeSliders Settings MouseActions Module", function()
         fMouse("VolumeSliders", VS)
     end)
 
+    local function buildAndFindRows()
+        local create = _G.CreateFrame
+        local rows = {}
+        _G.CreateFrame = function(...)
+            local frame = create(...)
+            table.insert(rows, frame)
+            return frame
+        end
+        VS:CreateMouseActionsSettingsContents(create("Frame"))
+        _G.CreateFrame = create
+        return rows
+    end
+
+    it("preserves the mouse button when editing a compound modifier", function()
+        local binding = VolumeSlidersMMDB.layout.mouseActions.sliders[1]
+        binding.trigger = "Shift+Alt+RightButton"
+        for _, row in ipairs(buildAndFindRows()) do
+            if row.key == "sliders" and row.effId == binding.effect then
+                assert.equal("Right Click", row.btnDrop:GetDefaultText())
+                row.modDrop:GenerateMenu()
+                row.modDrop:SelectMenuButton(3)
+                assert.equal("Ctrl+RightButton", binding.trigger)
+                return
+            end
+        end
+        error("Missing slider action")
+    end)
+
+    it("rejects duplicate wheel bindings even for two volume actions", function()
+        local actions = {
+            { trigger = "Scroll", effect = "SCROLL_VOLUME", stringTarget = "Sound_MasterVolume" },
+            { trigger = "Shift+Scroll", effect = "SCROLL_VOLUME", stringTarget = "Sound_MusicVolume" }
+        }
+        VolumeSlidersMMDB.minimap.mouseActions = actions
+        for _, row in ipairs(buildAndFindRows()) do
+            local button = row.captureBtn
+            if button and button:GetText() == "Shift+Scroll" then
+                button:GetScript("OnClick")(button, "LeftButton")
+                button:GetScript("OnMouseWheel")(button, 1)
+                assert.equal("Shift+Scroll", actions[2].trigger)
+                assert.is_false(button.isCapturing)
+                return
+            end
+        end
+        error("Missing minimap action")
+    end)
+
     it("CreateMouseActionsSettingsContents should initialize UI components", function()
         local parent = CreateFrame("Frame")
         VS:CreateMouseActionsSettingsContents(parent)

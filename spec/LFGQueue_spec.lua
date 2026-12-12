@@ -5,7 +5,7 @@ require("spec.setup")
 
 describe("LFG Queue volume tests", function()
     local VS
-    local mockLFGFrame
+    local mockLFGFrame, playHook
 
     before_each(function()
         -- Reset state
@@ -58,12 +58,11 @@ describe("LFG Queue volume tests", function()
             return _G.activeLFGProposal
         end
 
-        _G.C_Timer = {
-            After = function(delay, callback)
-                -- Just store the callback so we can manually invoke it in tests if needed
-                _G.mockTimerCallback = callback
-            end
-        }
+        _G.issecretvalue = function() return false end
+        _G.SOUNDKIT = { READY_CHECK = 123 }
+        _G.hooksecurefunc = function(name, callback)
+            if name == "PlaySound" then playHook = callback end
+        end
 
         _G.GetLFGQueueStats = function(category)
             if _G.activeLFGCategory == category then
@@ -145,10 +144,25 @@ describe("LFG Queue volume tests", function()
         assert.spy(VS.Presets.SetStateActive).was_called_with(VS.Presets, "lfg", false)
     end)
 
-    it("should still trigger state if soundID might be a secret value (logic is now in Presets)", function()
-        -- The check is now in Presets.lua which handles the PlaySound hook.
-        -- LFGQueue.lua just listens for LFG_PROPOSAL_SHOW event which is not impacted.
-        mockLFGFrame.scripts["OnEvent"](mockLFGFrame, "LFG_PROPOSAL_SHOW")
-        assert.spy(VS.Presets.SetStateActive).was_called_with(VS.Presets, "lfg", true)
+    it("ignores unrelated ready checks and secret sound IDs", function()
+        playHook(SOUNDKIT.READY_CHECK)
+        _G.activeLFGProposal = true
+        _G.issecretvalue = function() return true end
+        playHook(SOUNDKIT.READY_CHECK)
+        assert.spy(VS.Presets.SetStateActive).was_not_called()
+    end)
+
+    it("gives a new proposal its own timeout after an early failure", function()
+        _G.activeLFGProposal = true
+        playHook(SOUNDKIT.READY_CHECK)
+        _G.AdvanceTime(1)
+        mockLFGFrame.scripts.OnEvent(mockLFGFrame, "LFG_PROPOSAL_FAILED")
+        _G.AdvanceTime(3)
+        playHook(SOUNDKIT.READY_CHECK)
+        _G.AdvanceTime(0.5)
+        assert.spy(VS.Presets.SetStateActive).was_called(3)
+        _G.AdvanceTime(4)
+        assert.spy(VS.Presets.SetStateActive).was_called(4)
+        assert.spy(VS.Presets.SetStateActive).was_called_with(VS.Presets, "lfg", false)
     end)
 end)

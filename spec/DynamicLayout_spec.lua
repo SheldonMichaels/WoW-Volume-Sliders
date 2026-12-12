@@ -25,7 +25,7 @@ describe("Dynamic Layout tests", function()
             voice = {},
             automation = {},
             minimap = {},
-            appearance = {},
+            appearance = { bgColor = {r=0, g=0, b=0, a=1} },
             hardware = {},
         }
         -- layoutDirty is now part of VS.session, which gets initialized by Core.lua
