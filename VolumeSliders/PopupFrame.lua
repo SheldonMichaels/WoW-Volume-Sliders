@@ -169,7 +169,7 @@ function VS:CreateOptionsFrame()
         end
     end)
 
-    -- Resize Edges and Corners
+    -- Only these five handles resize the popup. Keep the title bar clear.
     local function CreateResizeFrame(name, parent, width, height, anchorPoint, anchorRel, x, y, sizingPoint, gradients)
         local f = CreateFrame("Frame", name, parent)
         if width then f:SetWidth(width) end
@@ -247,11 +247,11 @@ function VS:CreateOptionsFrame()
     bEdge:SetPoint("RIGHT", VS.container, "RIGHT", -cS, 0)
 
     -- Create corners: Cross-hatch dual gradients to synthesize a 2D corner blur
-    local brCorner = CreateResizeFrame("VolumeSlidersResizeBottomRight", VS.container, cS, cS, "BOTTOMRIGHT", "BOTTOMRIGHT", 0, 0, "BOTTOMRIGHT", {
+    CreateResizeFrame("VolumeSlidersResizeBottomRight", VS.container, cS, cS, "BOTTOMRIGHT", "BOTTOMRIGHT", 0, 0, "BOTTOMRIGHT", {
         {orientation="HORIZONTAL", minAlpha=0, maxAlpha=0.4},
         {orientation="VERTICAL", minAlpha=0.4, maxAlpha=0}
     })
-    local blCorner = CreateResizeFrame("VolumeSlidersResizeBottomLeft", VS.container, cS, cS, "BOTTOMLEFT", "BOTTOMLEFT", lInset, 0, "BOTTOMLEFT", {
+    CreateResizeFrame("VolumeSlidersResizeBottomLeft", VS.container, cS, cS, "BOTTOMLEFT", "BOTTOMLEFT", lInset, 0, "BOTTOMLEFT", {
         {orientation="HORIZONTAL", minAlpha=0.4, maxAlpha=0},
         {orientation="VERTICAL", minAlpha=0.4, maxAlpha=0}
     })
@@ -262,7 +262,7 @@ function VS:CreateOptionsFrame()
     VS.windowBg = VS.container:CreateTexture(nil, "BACKGROUND", nil, -1)
     VS.windowBg:SetPoint("TOPLEFT", VS.container, "TOPLEFT", VS.TEMPLATE_CONTENT_OFFSET_LEFT, -VS.TEMPLATE_CONTENT_OFFSET_TOP)
     VS.windowBg:SetPoint("BOTTOMRIGHT", VS.container, "BOTTOMRIGHT", -VS.TEMPLATE_CONTENT_OFFSET_RIGHT, VS.TEMPLATE_CONTENT_OFFSET_BOTTOM)
-    VS.windowBg:SetColorTexture(db.bgColorR or 0.05, db.bgColorG or 0.05, db.bgColorB or 0.05, db.bgColorA or 0.95)
+    VS:ApplyWindowBackground()
 
     -- Register for Escape-key closing via the Blizzard UISpecialFrames list.
     tinsert(UISpecialFrames, VS.container:GetName())
@@ -291,7 +291,8 @@ function VS:CreateOptionsFrame()
                 -- Also check if the click was on the minimap button itself.
                 -- If it was, let the minimap button's OnClick handle the toggling
                 -- instead of instantly hiding it here (which makes OnClick think it's closed and re-open it).
-                if VS.minimapButton and VS.minimapButton:IsMouseOver() then
+                if (VS.minimapButton and VS.minimapButton:IsShown() and VS.minimapButton:IsMouseOver())
+                    or (VS.minimalistButton and VS.minimalistButton:IsShown() and VS.minimalistButton:IsMouseOver()) then
                     return
                 end
 
@@ -325,6 +326,11 @@ function VS:CreateOptionsFrame()
         if VS.backgroundCheckbox then
              VS.backgroundCheckbox:SetChecked(GetCVar("Sound_EnableSoundWhenGameIsInBG") == "1")
         end
+
+        if VS.emoteSoundsCheckbox then
+            VS.emoteSoundsCheckbox:SetChecked(GetCVar("Sound_EnableEmoteSounds") == "1")
+        end
+        if VS.RefreshAutomationChecks then VS:RefreshAutomationChecks() end
 
         -- Refresh all mute checkboxes.
         if VS.sliders then
@@ -458,12 +464,16 @@ function VS:CreateOptionsFrame()
     VS.presetDropdown:SetupMenu(GeneratePresetMenu)
     VS.presetDropdown:SetText(VS.Presets:GetActivePresetsButtonText())
 
-    --- Triggers a manual refresh of the presets dropdown menu and its button label.
-    --- Useful when settings or active presets change externally.
+    --- Active presets affect only the label. Editing the list also changes menu entries.
+    function VS:RefreshPopupLabel()
+        self.presetDropdown:SetText(self.Presets:GetActivePresetsButtonText())
+    end
+
+    --- Rebuild the selectable preset list after creation, editing or reordering.
     VS.RefreshPopupDropdown = function()
         if VS.presetDropdown then
             VS.presetDropdown:GenerateMenu()
-            VS.presetDropdown:SetText(VS.Presets:GetActivePresetsButtonText())
+            VS:RefreshPopupLabel()
         end
     end
 
@@ -566,6 +576,7 @@ function VS:CreateOptionsFrame()
 
     VS.triggerCheck = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckTrigger", "Zone Triggers", function(checked)
         db.automation.enableTriggers = checked
+        if VS.RefreshAutomationChecks then VS:RefreshAutomationChecks() end
         if VS.Presets and VS.Presets.RefreshEventState then
             VS.Presets:RefreshEventState()
         end
@@ -576,6 +587,7 @@ function VS:CreateOptionsFrame()
 
     VS.fishingCheck = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckFishing", "Fishing Boost", function(checked)
         db.automation.enableFishingVolume = checked
+        if VS.RefreshAutomationChecks then VS:RefreshAutomationChecks() end
         if VS.Fishing and VS.Fishing.Initialize then
             VS.Fishing:Initialize()
         end
@@ -586,6 +598,7 @@ function VS:CreateOptionsFrame()
 
     VS.lfgCheck = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckLFG", "LFG Pop Boost", function(checked)
         db.automation.enableLfgVolume = checked
+        if VS.RefreshAutomationChecks then VS:RefreshAutomationChecks() end
         if VS.LFGQueue and VS.LFGQueue.Initialize then
             VS.LFGQueue:Initialize()
         end
@@ -594,7 +607,7 @@ function VS:CreateOptionsFrame()
     end)
     AddTooltip(VS.lfgCheck, "Temporarily overrides volumes when the Dungeon Ready prompt appears.\n\nThe queue pop plays through Sound Effects (SFX).")
 
-    -- "Sound at Character" checkbox â€” toggles whether the listener position
+    -- "Sound at Character" checkbox — toggles whether the listener position
     -- is at the player's character or at the camera.
     VS.characterCheckbox = VS:CreateCheckbox(VS.contentFrame, "VolumeSlidersCheckChar", "Sound at Character", function(checked)
         if VS.MarkAudioCvarWrite then VS:MarkAudioCvarWrite() end
@@ -878,7 +891,8 @@ function VS:CreateOptionsFrame()
                     local db = VolumeSlidersMMDB
                     db.hardware.deviceVolumes = db.hardware.deviceVolumes or {}
 
-                    local currentMaster = tonumber(GetCVar("Sound_MasterVolume")) or 1
+                    -- A temporary preset boost must never become the remembered device volume.
+                    local currentMaster = VS.session.baselineVolumes.Sound_MasterVolume or VS:GetMasterVolume()
 
                     if db.automation.enableDeviceVolumes then
                         -- Save the current master volume under the active device's name before swapping.
@@ -903,7 +917,7 @@ function VS:CreateOptionsFrame()
                     VS:SetMasterSliderLocked(true)
 
                     -- Centralized Resistance: Hand over recovery and gating to Core.lua.
-                    -- This handles the 2.5s gate and identifies target volume for the new device.
+                    -- Reassert the target over the two-second engine restart window.
                     VS:StartHardwareRecovery(targetVol, name)
 
                     dropdown.text:SetText(name)
@@ -999,109 +1013,12 @@ function VS:CreateOptionsFrame()
     C_Timer.After(0.01, function() VS:UpdateFooterLayout() end)
 
     ---------------------------------------------------------------------------
-    -- Resize Handles
-    --
-    -- 8 invisible frames along the edges and corners drive StartSizing().
-    -- The handles save window dimensions to the database on drag stop.
-    ---------------------------------------------------------------------------
-    local function CreateResizeHandle(point, x1, y1, x2, y2, w, h, cursor)
-        local handle = CreateFrame("Frame", nil, VS.container)
-        handle:SetPoint("TOPLEFT", VS.container, "TOPLEFT", x1, y1)
-        handle:SetPoint("BOTTOMRIGHT", VS.container, "TOPLEFT", x2, y2)
-        if w then handle:SetSize(w, h) end
-        handle:EnableMouse(true)
-        handle:SetScript("OnMouseDown", function()
-            VS.container:StartSizing(point)
-        end)
-        handle:SetScript("OnMouseUp", function()
-            VS.container:StopMovingOrSizing()
-            local dbL = VolumeSlidersMMDB
-            dbL.appearance.windowWidth = VS.container:GetWidth()
-            dbL.appearance.windowHeight = VS.container:GetHeight()
-        end)
-        return handle
-    end
-
-    local t = VS.RESIZE_HANDLE_THICKNESS
-    local cw = VS.container:GetWidth()
-    local ch = VS.container:GetHeight()
-
-    -- Edge handles â€” anchored using two-point anchoring to stretch along edges
-    -- LEFT edge
-    local leftHandle = CreateFrame("Frame", nil, VS.container)
-    leftHandle:SetPoint("TOPLEFT", VS.container, "TOPLEFT", 0, -t)
-    leftHandle:SetPoint("BOTTOMRIGHT", VS.container, "BOTTOMLEFT", t, t)
-    leftHandle:EnableMouse(true)
-    leftHandle:SetScript("OnMouseDown", function() VS.container:StartSizing("LEFT") end)
-    leftHandle:SetScript("OnMouseUp", function()
-        VS.container:StopMovingOrSizing()
-        VolumeSlidersMMDB.appearance.windowWidth = VS.container:GetWidth()
-        VolumeSlidersMMDB.appearance.windowHeight = VS.container:GetHeight()
-    end)
-
-    -- RIGHT edge
-    local rightHandle = CreateFrame("Frame", nil, VS.container)
-    rightHandle:SetPoint("TOPLEFT", VS.container, "TOPRIGHT", -t, -t)
-    rightHandle:SetPoint("BOTTOMRIGHT", VS.container, "BOTTOMRIGHT", 0, t)
-    rightHandle:EnableMouse(true)
-    rightHandle:SetScript("OnMouseDown", function() VS.container:StartSizing("RIGHT") end)
-    rightHandle:SetScript("OnMouseUp", function()
-        VS.container:StopMovingOrSizing()
-        VolumeSlidersMMDB.appearance.windowWidth = VS.container:GetWidth()
-        VolumeSlidersMMDB.appearance.windowHeight = VS.container:GetHeight()
-    end)
-
-    -- TOP edge
-    local topHandle = CreateFrame("Frame", nil, VS.container)
-    topHandle:SetPoint("TOPLEFT", VS.container, "TOPLEFT", t, 0)
-    topHandle:SetPoint("BOTTOMRIGHT", VS.container, "TOPRIGHT", -t, -t)
-    topHandle:EnableMouse(true)
-    topHandle:SetScript("OnMouseDown", function() VS.container:StartSizing("TOP") end)
-    topHandle:SetScript("OnMouseUp", function()
-        VS.container:StopMovingOrSizing()
-        VolumeSlidersMMDB.appearance.windowWidth = VS.container:GetWidth()
-        VolumeSlidersMMDB.appearance.windowHeight = VS.container:GetHeight()
-    end)
-
-    -- BOTTOM edge
-    local bottomHandle = CreateFrame("Frame", nil, VS.container)
-    bottomHandle:SetPoint("TOPLEFT", VS.container, "BOTTOMLEFT", t, t)
-    bottomHandle:SetPoint("BOTTOMRIGHT", VS.container, "BOTTOMRIGHT", -t, 0)
-    bottomHandle:EnableMouse(true)
-    bottomHandle:SetScript("OnMouseDown", function() VS.container:StartSizing("BOTTOM") end)
-    bottomHandle:SetScript("OnMouseUp", function()
-        VS.container:StopMovingOrSizing()
-        VolumeSlidersMMDB.appearance.windowWidth = VS.container:GetWidth()
-        VolumeSlidersMMDB.appearance.windowHeight = VS.container:GetHeight()
-    end)
-
-    -- Corner handles â€” small fixed-size squares at each corner
-    local corners = {
-        { point = "TOPLEFT",     a1 = "TOPLEFT",     x = 0, y = 0 },
-        { point = "TOPRIGHT",    a1 = "TOPRIGHT",    x = -t*2, y = 0 },
-        { point = "BOTTOMLEFT",  a1 = "BOTTOMLEFT",  x = 0, y = t*2 },
-        { point = "BOTTOMRIGHT", a1 = "BOTTOMRIGHT", x = -t*2, y = t*2 },
-    }
-    for _, c in ipairs(corners) do
-        local corner = CreateFrame("Frame", nil, VS.container)
-        corner:SetSize(t * 2, t * 2)
-        corner:SetPoint(c.a1, VS.container, c.a1, c.x, c.y)
-        corner:EnableMouse(true)
-        corner:SetScript("OnMouseDown", function() VS.container:StartSizing(c.point) end)
-        corner:SetScript("OnMouseUp", function()
-            VS.container:StopMovingOrSizing()
-            VolumeSlidersMMDB.appearance.windowWidth = VS.container:GetWidth()
-            VolumeSlidersMMDB.appearance.windowHeight = VS.container:GetHeight()
-        end)
-    end
-
-    ---------------------------------------------------------------------------
     -- OnSizeChanged: Reflow layout dynamically during resize
     ---------------------------------------------------------------------------
     VS.container:SetScript("OnSizeChanged", function(self, width, height)
         VS:FlagLayoutDirty()
         if VS.presetDropdown and VS.Presets and VS.Presets.GetActivePresetsButtonText then
-            VS.presetDropdown:SetText(VS.Presets:GetActivePresetsButtonText())
+            VS:RefreshPopupLabel()
         end
     end)
 

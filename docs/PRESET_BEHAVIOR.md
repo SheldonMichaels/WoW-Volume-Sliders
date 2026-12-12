@@ -119,6 +119,8 @@ Your "intended volumes" (the baseline) are never lost due to logout timing. When
 
 ---
 
+With Per-Device Volumes enabled, selecting another output in the popup saves the previous device’s Master baseline. The selected device’s remembered level becomes the new baseline. Active presets still apply above it. For example, if a headset remembers 25% and a boost sets Master to 60%, ending the boost restores 25%.
+
 ### Rule 9 — The Kill Switch
 
 When all presets are deactivated (every type — zone, fishing, LFG, and manual — is empty), all temporary slider adjustments are wiped. This prevents stale tweaks from leaking into future sessions or zones.
@@ -134,7 +136,7 @@ If you delete a preset while it's currently active, the addon immediately cleans
 2. Recalculates all remaining preset effects
 3. Ensures other presets in the list aren't affected by the index shift
 
-You won't end up in a broken state by deleting an active preset.
+Moving presets or deleting an earlier preset keeps shortcuts, manual activations, and automation profiles attached to the same remaining presets. Moving an active zone preset preserves slider adjustments in that zone.
 
 ---
 
@@ -175,7 +177,7 @@ This table summarizes what happens to your audio state for every meaningful acti
 | Your Action | Slider Adjustments | Active Presets | Mute State | Baseline |
 |---|---|---|---|---|
 | **Drag a slider** (presets active) | Stored as temporary tweak | No change | No change | Volume value updated |
-| **Toggle manual preset ON** | **Cleared** for preset's channels | Preset added | **Unmutes** targeted channels (unless preset mutes them) | No change |
+| **Toggle manual preset ON** | **Cleared** for preset's channels | Preset added | **Unmutes** targeted channels (unless preset mutes them) | Saves the unmute for targeted game channels |
 | **Toggle manual preset OFF** | No change | Preset removed | No change | No change |
 | **Enter a new zone** (automation on) | **Cleared** for zone's channels | Zone preset replaces previous | No change | No change |
 | **Leave a zone** (no new match) | No change | Zone preset removed | No change | No change |

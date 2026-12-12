@@ -65,10 +65,14 @@ describe("VolumeSliders Settings Minimap Module", function()
         _G.VolumeSlidersMMDB.minimap.minimalistOffsetX = 123
         _G.VolumeSlidersMMDB.minimap.minimalistOffsetY = 456
 
+        VolumeSlidersMMDB.minimap.iconScale = 1.6
+        VolumeSlidersMMDB.minimap.iconColor.r = 0.25
         local resetBtn = _G.VolumeSlidersMinimapResetPositionButton
         assert.is_not_nil(resetBtn)
         resetBtn:GetScript("OnClick")(resetBtn)
 
+        assert.equal(1.6, VolumeSlidersMMDB.minimap.iconScale)
+        assert.equal(0.25, VolumeSlidersMMDB.minimap.iconColor.r)
         assert.are.equal(-35, _G.VolumeSlidersMMDB.minimap.minimalistOffsetX)
         assert.are.equal(-5, _G.VolumeSlidersMMDB.minimap.minimalistOffsetY)
     end)

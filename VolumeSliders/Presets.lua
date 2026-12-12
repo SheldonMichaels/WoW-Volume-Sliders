@@ -66,13 +66,13 @@ local MANAGED_CVARS = {}
 if VS.DEFAULT_CVAR_ORDER then
     for _, channel in ipairs(VS.DEFAULT_CVAR_ORDER) do
         if not channel:find("^Voice_") then
-            MANAGED_CVARS[channel] = true
+            MANAGED_CVARS[channel] = channel
         end
     end
 end
 if VS.CHANNEL_MUTE_CVAR then
-    for _, muteCvar in pairs(VS.CHANNEL_MUTE_CVAR) do
-        MANAGED_CVARS[muteCvar] = true
+    for channel, muteCvar in pairs(VS.CHANNEL_MUTE_CVAR) do
+        MANAGED_CVARS[muteCvar] = channel
     end
 end
 
@@ -138,10 +138,16 @@ local function SetCurrentVolume(channel, volume)
     end
 end
 
---- Refresh all slider UI elements and broker text.
--- Ensures the UI reflects external CVar changes made by presets.
-local function RefreshUI()
-    if VS.sliders then
+--- Refresh the popup and broker after a stack change or a single external edit.
+local function RefreshUI(editedChannel, muteEdited)
+    -- A baseline edit cannot change the active preset list or another channel.
+    if editedChannel then
+        local slider = VS.sliders and VS.sliders[editedChannel]
+        if slider and slider.RefreshValue then slider:RefreshValue() end
+        if slider and slider.RefreshMute then slider:RefreshMute() end
+        if editedChannel ~= "Sound_MasterVolume" then return end
+    end
+    if not editedChannel and VS.sliders then
         for _, slider in pairs(VS.sliders) do
             if slider.RefreshValue then slider:RefreshValue() end
             if slider.RefreshMute then slider:RefreshMute() end
@@ -150,11 +156,11 @@ local function RefreshUI()
     if VS.VolumeSlidersObject then
         VS.VolumeSlidersObject.text = VS:GetVolumeText()
     end
-    if VS.UpdateMiniMapVolumeIcon then
+    if (not editedChannel or muteEdited) and VS.UpdateMiniMapVolumeIcon then
         VS:UpdateMiniMapVolumeIcon()
     end
-    if VS.RefreshPopupDropdown then
-        VS.RefreshPopupDropdown()
+    if not editedChannel and VS.RefreshPopupLabel then
+        VS:RefreshPopupLabel()
     end
 end
 
@@ -173,8 +179,19 @@ function VS.Presets:RegisterActivePreset(registryType, id, presetObj)
     self:EvaluateAllPresets()
 end
 
---- Central engine that calculates the target volume state and applies it to CVars.
-function VS.Presets:EvaluateAllPresets()
+--- Checks the live registry, including manual toggles and temporary boosts.
+-- @return boolean
+function VS.Presets:HasActivePresets()
+    for _, entries in pairs(VS.session.activeRegistry) do
+        if next(entries) then return true end
+    end
+    return false
+end
+
+--- Calculates the target volume state and applies it to CVars.
+-- @param editedChannel string? Restrict a baseline edit to its channel. Registry changes use all channels.
+-- @param muteEdited boolean? A Master mute edit also changes the minimap icon.
+function VS.Presets:EvaluateAllPresets(editedChannel, muteEdited)
     if VS.session.isSettingInternal then return end
     VS.session.isSettingInternal = true
 
@@ -182,13 +199,7 @@ function VS.Presets:EvaluateAllPresets()
     local db = VolumeSlidersMMDB
     
     -- Check if registry is empty -> Wipe Manual Overrides (The Kill-Switch)
-    local anyActive = false
-    for _, typeTable in pairs(sess.activeRegistry) do
-        for _, obj in pairs(typeTable) do
-            if obj then anyActive = true; break end
-        end
-        if anyActive then break end
-    end
+    local anyActive = self:HasActivePresets()
     lastEvaluationHadActivePresets = anyActive
 
     if not anyActive then
@@ -196,9 +207,10 @@ function VS.Presets:EvaluateAllPresets()
     end
 
     -- 1. Initialize target state from Baseline (User's last intended setting)
+    local channels = editedChannel and {editedChannel} or VS.DEFAULT_CVAR_ORDER
     local targetState = {}
     local targetMutes = {}
-    for _, channel in ipairs(VS.DEFAULT_CVAR_ORDER) do
+    for _, channel in ipairs(channels) do
         targetState[channel] = sess.baselineVolumes[channel] or 1
         targetMutes[channel] = sess.baselineMutes[channel] or "1"
     end
@@ -241,7 +253,7 @@ function VS.Presets:EvaluateAllPresets()
         local preset = wrapper.preset
         local isTransient = (wrapper.type == "fishing" or wrapper.type == "lfg")
         for channel, presetVal in pairs(preset.volumes) do
-            if not preset.ignored or not preset.ignored[channel] then
+            if (not editedChannel or channel == editedChannel) and (not preset.ignored or not preset.ignored[channel]) then
                 -- Rule 4: Fishing and LFG bypass slider overrides.
                 if not sess.manualOverrides[channel] or isTransient then
                     local mode = preset.modes and preset.modes[channel] or "absolute"
@@ -268,7 +280,8 @@ function VS.Presets:EvaluateAllPresets()
     end
 
     -- 4. Apply calculated state to the Game Environment
-    for _, channel in ipairs(VS.DEFAULT_CVAR_ORDER) do
+    db.automation.lastAppliedState = db.automation.lastAppliedState or {}
+    for _, channel in ipairs(channels) do
         local finalVol = targetState[channel]
         local current = GetCurrentVolume(channel)
 
@@ -295,16 +308,14 @@ function VS.Presets:EvaluateAllPresets()
             SetCurrentVolume(channel, finalVol)
         end
         
-        db.automation.lastAppliedState = db.automation.lastAppliedState or {}
         db.automation.lastAppliedState[channel] = finalVol
-        local muteCvar2 = VS.CHANNEL_MUTE_CVAR[channel]
-        if muteCvar2 then
-            db.automation.lastAppliedState[channel .. "_Mute"] = GetCVar(muteCvar2)
+        if muteCvar then
+            db.automation.lastAppliedState[channel .. "_Mute"] = GetCVar(muteCvar)
         end
     end
 
     VS.session.isSettingInternal = false
-    RefreshUI()
+    RefreshUI(editedChannel, muteEdited)
 end
 
 --- Toggles a preset on or off (refactored for Unified State Stack).
@@ -379,12 +390,7 @@ local function OnPresetEvent()
     
     -- Clear current zone/auto registration in session to recalculate
     local sess = VS.session
-    local oldZoneRegistry = {}
-    if sess.activeRegistry["zone"] then
-        for idx, obj in pairs(sess.activeRegistry["zone"]) do
-            oldZoneRegistry[idx] = obj
-        end
-    end
+    local oldZoneRegistry = sess.activeRegistry.zone or {}
 
     sess.activeRegistry["zone"] = {}
     sess.activeRegistry["fishing"] = {}
@@ -392,14 +398,12 @@ local function OnPresetEvent()
 
     -- 2. Check Area/Zone Triggers
     if db.automation.enableTriggers then
-        local realZone = GetRealZoneText() and string_lower(GetRealZoneText()) or ""
-        local subZone = GetSubZoneText() and string_lower(GetSubZoneText()) or ""
-        local miniZone = GetMinimapZoneText() and string_lower(GetMinimapZoneText()) or ""
+        local realZone, subZone, miniZone = GetRealZoneText(), GetSubZoneText(), GetMinimapZoneText()
 
-        -- Guard against "secret" values introduced in Midnight (13.x)
+        -- Check raw zone values before any string operations on Midnight (12.x).
         if not (VS:IsSecret(realZone) or VS:IsSecret(subZone) or VS:IsSecret(miniZone)) then
             local function AddZoneMatches(zoneStr)
-                local ids = activeZones[zoneStr]
+                local ids = activeZones[string_lower(zoneStr or "")]
                 if ids then
                     for _, id in ipairs(ids) do
                         if presets[id] then
@@ -632,6 +636,11 @@ presetFrame:SetScript("OnEvent", function(self, event, name, value)
                 return
             end
             VS:SyncBaseline(name, updatedValue)
+            -- Active presets refresh during evaluation. The broker already handles idle Master volume.
+            if name ~= "Sound_MasterVolume" and not VS.Presets:HasActivePresets() then
+                local channel = MANAGED_CVARS[name]
+                RefreshUI(channel, channel ~= name)
+            end
         end
     elseif event == "SOUND_DEVICE_UPDATE" then
         -- [RESILIENCE] Hardware switch/unplug detected from game engine.

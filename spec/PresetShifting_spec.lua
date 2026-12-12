@@ -125,6 +125,35 @@ describe("Preset shifting integration", function()
         assert.equal(0.40, tonumber(GetCVar(master)))
     end)
 
+    it("keeps a zone tweak and unsaved edits when changing list order", function()
+        automation.presets[1].zones = { "Goldshire" }
+        automation.enableTriggers = true
+        VS.Presets:RefreshEventState()
+        VS:SyncBaseline(master, 0.55)
+        selectPreset(1)
+        VS.automationInputName:SetText("Draft")
+        click(VS.automationBtnMoveDownPreset)
+        assert.equal("Preset 1", VS.automationPresetDropdown:GetDefaultText())
+        assert.equal("Draft", VS.automationInputName:GetText())
+        assert.equal("Preset 1", automation.presets[2].name)
+        assert.equal(0.55, tonumber(GetCVar(master)))
+        assert.is_true(VS.session.manualOverrides[master])
+        selectPreset(1)
+        _G.StaticPopupDialogs.VolumeSlidersDeletePresetConfirm.OnAccept()
+        assert.equal(0.55, tonumber(GetCVar(master)))
+    end)
+
+    it("moves legacy string keys along with the preset through a reload", function()
+        local timestamp = activatePreset(2)
+        automation.activeManualPresets = { ["2"] = timestamp }
+        selectPreset(2)
+        click(VS.automationBtnMoveUpPreset)
+        local fresh = restoreAtLogin()
+        assert.equal("Preset 2", fresh.Presets:GetActiveTriggersString())
+        assert.equal(0.6, tonumber(GetCVar(master)))
+        assert.same({ [1] = timestamp }, automation.activeManualPresets)
+    end)
+
     it("keeps a restored string-keyed manual preset off after another login", function()
         automation.activeManualPresets = { ["2"] = 10 }
         local fresh = restoreAtLogin()

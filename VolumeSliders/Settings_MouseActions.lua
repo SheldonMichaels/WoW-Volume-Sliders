@@ -21,9 +21,7 @@ local table_insert = table.insert
 local table_concat = table.concat
 local table_remove = table.remove
 local string_find    = string.find
-local string_reverse = string.reverse
 local string_match   = string.match
-local string_sub     = string.sub
 
 -------------------------------------------------------------------------------
 -- CreateMouseActionsSettingsContents
@@ -107,10 +105,9 @@ function VS:CreateMouseActionsSettingsContents(parentFrame)
         return "Select Effect..."
     end
 
-    local function IsDuplicateTrigger(colKey, triggerStr, currentEffectId)
-        local actions = (colKey == "minimap") and db.minimap.mouseActions or db.layout.mouseActions[colKey]
-        for _, action in ipairs(actions) do
-            if action.effect ~= currentEffectId and action.trigger == triggerStr then
+    local function IsDuplicateTrigger(triggerStr, currentAction)
+        for _, action in ipairs(db.minimap.mouseActions) do
+            if action ~= currentAction and action.trigger == triggerStr and action.effect then
                 return true
             end
         end
@@ -165,8 +162,7 @@ function VS:CreateMouseActionsSettingsContents(parentFrame)
 
         local modStr = #mods > 0 and table_concat(mods, "+") or "None"
 
-        local lastPlus = string_reverse(triggerStr):find("%%+")
-        local btnStr = lastPlus and string_sub(triggerStr, #triggerStr - lastPlus + 2) or triggerStr
+        local btnStr = string_match(triggerStr, "[^+]+$") or "None"
         if btnStr == "None" or btnStr == "" or string_find(btnStr, "Shift") or string_find(btnStr, "Ctrl") or string_find(btnStr, "Alt") then
             btnStr = "None"
         end
@@ -338,7 +334,7 @@ function VS:CreateMouseActionsSettingsContents(parentFrame)
         infoText:SetJustifyH("LEFT")
         infoText:SetWordWrap(true)
         infoText:SetTextColor(1, 1, 1)
-        infoText:SetText("Preset hotkeys work as toggles. The first press applies, the second restores your previous values if channels haven't changed. If they have, it re-applies with a fresh snapshot.")
+        infoText:SetText("Press a preset hotkey to turn it on. Press it again to turn it off and hear the remaining presets or your own levels.")
         section.infoText = infoText
 
         local addBtn = CreateFrame("Button", nil, section, "UIPanelButtonTemplate")
@@ -545,13 +541,9 @@ function VS:CreateMouseActionsSettingsContents(parentFrame)
 
             row.captureBtn:SetScript("OnClick", function(self, btn)
                 if self.isCapturing then
-                    local mods = ""
-                    if IsShiftKeyDown() then mods = mods .. "Shift+" end
-                    if IsControlKeyDown() then mods = mods .. "Ctrl+" end
-                    if IsAltKeyDown() then mods = mods .. "Alt+" end
-                    local triggerStr = mods .. btn
-
-                    if IsDuplicateTrigger("minimap", triggerStr, nil) and triggerStr ~= action.trigger then
+                    local triggerStr = VS:GetActiveTriggerString(btn)
+                    if IsDuplicateTrigger(triggerStr, action) then
+                        self.isCapturing = false
                         self:SetText("|cffffffffAlready Assigned|r")
                         C_Timer.After(1, function()
                             VS.RefreshMouseActionsUI()
@@ -571,13 +563,9 @@ function VS:CreateMouseActionsSettingsContents(parentFrame)
 
             row.captureBtn:SetScript("OnMouseWheel", function(self, delta)
                 if self.isCapturing then
-                    local mods = ""
-                    if IsShiftKeyDown() then mods = mods .. "Shift+" end
-                    if IsControlKeyDown() then mods = mods .. "Ctrl+" end
-                    if IsAltKeyDown() then mods = mods .. "Alt+" end
-                    local triggerStr = mods .. "Scroll"
-
-                    if IsDuplicateTrigger("minimap", triggerStr, action.effect) and triggerStr ~= action.trigger then
+                    local triggerStr = VS:GetActiveTriggerString(nil, delta)
+                    if IsDuplicateTrigger(triggerStr, action) then
+                        self.isCapturing = false
                         self:SetText("|cffffffffAlready Assigned|r")
                         C_Timer.After(1, function()
                             VS.RefreshMouseActionsUI()

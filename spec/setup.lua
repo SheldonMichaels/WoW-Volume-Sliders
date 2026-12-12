@@ -146,7 +146,7 @@ local function createMockFrame(frameType, name, parent, template)
         SetHighlightFontObject = function() end,
 
         -- Textures/FontStrings
-        SetAtlas = function() end,
+        SetAtlas = function(self, atlas) self.atlas = atlas end,
         SetNormalAtlas = function() end,
         SetPushedAtlas = function() end,
         SetDisabledAtlas = function() end,
@@ -155,7 +155,7 @@ local function createMockFrame(frameType, name, parent, template)
         SetColorTexture = function(self, r, g, b, a)
             self.r, self.g, self.b, self.a = r, g, b, a
         end,
-        SetTexture = function() end,
+        SetTexture = function(self, texture) self.texture, self.atlas = texture, nil end,
         SetTexCoord = function() end,
         SetDesaturated = function(self, state) self.desaturated = state end,
         SetVertexColor = function() end,
@@ -474,8 +474,8 @@ _G.C_Texture = {
 
 _G.Enum = {
     CommunicationMode = {
-        PushToTalk = 1,
-        OpenMic = 2
+        PushToTalk = 0,
+        OpenMic = 1
     }
 }
 
@@ -571,4 +571,14 @@ _G.CreateAddonContext = function()
         UpdateMiniMapVolumeIcon = function() end,
     }
     return "VolumeSliders", addonTable
+end
+
+-- The Busted helper and specs requiring spec.setup share this timer queue.
+-- Each example owns its clock, even when an earlier popup left work pending.
+return function()
+    require("busted").before_each(function()
+        mockTime = 0
+        activeTickers = {}
+    end)
+    return true
 end

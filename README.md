@@ -31,15 +31,15 @@ Quick-access vertical volume sliders for every WoW sound channel, right from you
 | **Left-click** minimap icon | Open / close the slider panel |
 | **Right-click** minimap icon | Toggle master mute |
 | **Scroll wheel** on minimap icon | Adjust volume for a mapped channel |
-| **Hold left-click** (minimalist icon) | Push-to-Talk bypass (forces Open Mic) |
-| **Ctrl + scroll** | Fine adjustment (1 % steps) |
+| **Hold left-click** on a minimap icon | Temporarily switch Push-to-Talk to Open Mic |
+| **Scroll over a slider** | Fine adjustment (1% by default) |
 | **▲ / ▼ arrows** on sliders | Snap to nearest 5 % |
 | **Click outside** or **Escape** | Close the panel |
 
 ## Features
 
 ### Sliders & Sound Control
-- **12 vertical volume sliders** covering Master, Effects, Music, Ambience, Dialog, Warnings, Gameplay, Pings, Voice Chat, Voice Ducking, Mic Volume, and Mic Sensitivity — each with per-channel mute toggles and stepper arrows that snap to the nearest 5 %.
+- **12 vertical volume sliders** covering Master, Effects, Music, Ambience, Dialog, Warnings, Gameplay, Pings, Voice Chat, Voice Ducking, Mic Volume, and Mic Sensitivity. Stepper arrows snap to 5% boundaries by default. All channels except Voice Ducking and Mic Sensitivity include mute controls.
 - **Output device selector** with automatic per-device volume memory, plus a one-click Positional Audio toggle ("Sound at Character").
 - **Follow System Default Audio** under Automation follows device changes WoW reports when Game Sound Output is set to **System Default**. If sound stays on the old speakers or headset, type `/vsrefresh` in chat.
 
@@ -57,7 +57,7 @@ Quick-access vertical volume sliders for every WoW sound channel, right from you
 - **2D resizable window** — drag edges or corners; sliders and footer elements reflow automatically.
 - **Custom backgrounds** — adjust window color and opacity via the native Blizzard color picker.
 - **Volume display formats** — show values as percentages, decimals, or decibels across sliders and minimap displays.
-- **Lock, persist, or auto-close** — pin the window in place, keep it open across sessions, or let it dismiss on click-away.
+- **Lock, persist, or auto-close** — anchor the window to the icon, choose a custom position, or keep it open when clicking outside.
 
 ### Ecosystem
 - Fully integrated with the WoW 10.x+ **Addon Compartment** menu.

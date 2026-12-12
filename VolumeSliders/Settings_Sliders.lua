@@ -71,7 +71,7 @@ function VS:CreateSlidersSettingsContents(parentFrame)
     titleColorLabel:SetText("Title Text Color")
 
     local function IsTitleSelected(value)
-        return db.appearance.titleColor == value
+        return VS:GetStyleID("titleColor") == value
     end
     local function SetTitleSelected(value)
         db.appearance.titleColor = value
@@ -93,7 +93,7 @@ function VS:CreateSlidersSettingsContents(parentFrame)
     valueColorLabel:SetText("Value Text Color")
 
     local function IsValueSelected(value)
-        return db.appearance.valueColor == value
+        return VS:GetStyleID("valueColor") == value
     end
     local function SetValueSelected(value)
         db.appearance.valueColor = value
@@ -142,7 +142,7 @@ function VS:CreateSlidersSettingsContents(parentFrame)
     highColorLabel:SetText("High Text Color")
 
     local function IsHighSelected(value)
-        return db.appearance.highColor == value
+        return VS:GetStyleID("highColor") == value
     end
     local function SetHighSelected(value)
         db.appearance.highColor = value
@@ -164,7 +164,7 @@ function VS:CreateSlidersSettingsContents(parentFrame)
     arrowLabel:SetText("Stepper Arrow Style")
 
     local function IsArrowSelected(value)
-        return db.appearance.arrowStyle == value
+        return VS:GetStyleID("arrowStyle") == value
     end
     local function SetArrowSelected(value)
         db.appearance.arrowStyle = value
@@ -188,7 +188,7 @@ function VS:CreateSlidersSettingsContents(parentFrame)
     knobLabel:SetText("Slider Knob Style")
 
     local function IsKnobSelected(value)
-        return db.appearance.knobStyle == value
+        return VS:GetStyleID("knobStyle") == value
     end
     local function SetKnobSelected(value)
         db.appearance.knobStyle = value
@@ -210,7 +210,7 @@ function VS:CreateSlidersSettingsContents(parentFrame)
     lowColorLabel:SetText("Low Text Color")
 
     local function IsLowSelected(value)
-        return db.appearance.lowColor == value
+        return VS:GetStyleID("lowColor") == value
     end
     local function SetLowSelected(value)
         db.appearance.lowColor = value

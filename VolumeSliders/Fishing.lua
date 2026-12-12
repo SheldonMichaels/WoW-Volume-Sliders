@@ -21,10 +21,7 @@ VS.Fishing = {}
 -------------------------------------------------------------------------------
 -- Localized Globals
 -------------------------------------------------------------------------------
-local GetCVar = GetCVar
-local SetCVar = SetCVar
 local UnitAffectingCombat = UnitAffectingCombat
-local tonumber = tonumber
 ---@diagnostic disable-next-line: undefined-global
 local GetSpellInfo = GetSpellInfo
 local C_Spell = C_Spell

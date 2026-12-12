@@ -456,24 +456,26 @@ function VS:CreateVoiceSlider(parent, name, label, getterFunc, setterFunc, displ
         end
 
         muteCheck:SetScript("OnClick", function(self)
-            if VS.CancelHardwareRecovery then VS:CancelHardwareRecovery() end
-
             local isMuted = self:GetChecked()
-            db.voice["MuteState_"..muteKey] = isMuted
+            local currentRaw = getterFunc()
+            if currentRaw == nil then
+                -- An unavailable provider cannot supply a safe restore level.
+                slider:RefreshMute()
+                return
+            end
 
+            if VS.CancelHardwareRecovery then VS:CancelHardwareRecovery() end
+            db.voice["MuteState_"..muteKey] = isMuted
             if isMuted then
-                local currentRaw = getterFunc() or 100
-                if currentRaw > 0 then
-                   db.voice["SavedVol_"..muteKey] = currentRaw
-                end
+                -- Zero is a valid mic or output level. Never revive a stale louder value.
+                db.voice["SavedVol_"..muteKey] = currentRaw
                 setterFunc(0)
             else
-                local savedRaw = db.voice["SavedVol_"..muteKey] or 100
-                setterFunc(savedRaw)
+                setterFunc(db.voice["SavedVol_"..muteKey] or currentRaw)
             end
 
             -- Unified State Sync: Update the baseline. DO NOT flag manual override (Rule 11)
-            local finalVol = isMuted and 0 or (db.voice["SavedVol_"..muteKey] or 100) / 100
+            local finalVol = isMuted and 0 or (db.voice["SavedVol_"..muteKey] or currentRaw) / 100
             VS:SyncBaseline(muteKey, finalVol, true)
 
             PlaySound(SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON)
@@ -486,7 +488,7 @@ function VS:CreateVoiceSlider(parent, name, label, getterFunc, setterFunc, displ
     slider.RefreshValue = function(self)
         local currentRaw
         if muteKey and db.voice["MuteState_"..muteKey] then
-            currentRaw = db.voice["SavedVol_"..muteKey] or 100
+            currentRaw = db.voice["SavedVol_"..muteKey] or 0
         else
             currentRaw = getterFunc() or 100
         end

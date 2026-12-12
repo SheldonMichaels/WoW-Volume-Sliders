@@ -42,6 +42,19 @@ describe("VolumeSliders Settings Sliders Module", function()
         fSliders("VolumeSliders", VS)
     end)
 
+    it("renders named defaults and numeric selections without rewriting preferences", function()
+        _G.VolumeSlidersMMDB = VS.DEFAULT_DB
+        assert(loadfile("VolumeSliders/Appearance.lua"))("VolumeSliders", VS)
+        VS:CreateSlidersSettingsContents(CreateFrame("Frame"))
+        assert.equal("ui-hud-minimap-zoom-in", VS.previewSlider.upTex.atlas)
+        assert.equal(1, VS:GetStyleID("valueColor"))
+        assert.equal(2, VS:GetStyleID("titleColor"))
+        assert.equal("GoldPlusMinus", VolumeSlidersMMDB.appearance.arrowStyle)
+        VolumeSlidersMMDB.appearance.arrowStyle = 2
+        VS:UpdateAppearance()
+        assert.equal("ui-hud-actionbar-pageuparrow-up", VS.previewSlider.upTex.atlas)
+    end)
+
     it("CreateSlidersSettingsContents should initialize UI components", function()
         local parent = CreateFrame("Frame")
         VS:CreateSlidersSettingsContents(parent)

@@ -149,7 +149,7 @@ describe("Voice controls and preset editor voice settings", function()
 
         local addonName
         addonName, VS = CreateAddonContext()
-        for _, module in ipairs({ "Core", "SliderWidgets", "Presets", "Settings_Automation", "PopupFrame" }) do
+        for _, module in ipairs({ "Core", "SliderWidgets", "Presets", "Appearance", "Settings_Automation", "PopupFrame" }) do
             loadfile("VolumeSliders/" .. module .. ".lua")(addonName, VS)
         end
         db = VS.DEFAULT_DB
@@ -273,6 +273,52 @@ describe("Voice controls and preset editor voice settings", function()
         slider:GetScript("OnValueChanged")(slider, 0.25)
         assert.is_nil(db.automation.persistedBaseline[output])
         assert.is_nil(db.automation.persistedBaseline.Voice_ChatDucking)
+    end)
+
+    it("restores a genuine zero mic or voice level even with a stale saved value", function()
+        C_VoiceChat.SetInputVolume(0)
+        C_VoiceChat.SetOutputVolume(0)
+        db.voice.SavedVol_Voice_ChatVolume = 80
+        VS:CreateOptionsFrame()
+        for _, channel in ipairs({mic, output}) do
+            local check = VS.sliders[channel].muteCheck
+            for _, muted in ipairs({true, false}) do
+                check:SetChecked(muted)
+                check:GetScript("OnClick")(check)
+                assert.equal(0, VS:GetScrollableVolume(channel))
+                assert.equal(0, db.voice["SavedVol_" .. channel])
+            end
+        end
+    end)
+
+    it("leaves unavailable mic settings unchanged", function()
+        C_VoiceChat.GetInputVolume = function() return nil end
+        C_VoiceChat.SetInputVolume = function() error("no provider") end
+        VS:CreateOptionsFrame()
+        VS.session.isHardwareColdBoot = true
+        local check = VS.sliders[mic].muteCheck
+        check:SetChecked(true)
+        check:GetScript("OnClick")(check)
+        assert.is_false(check:GetChecked())
+        assert.is_nil(db.voice.SavedVol_Voice_MicVolume)
+        assert.is_true(VS.session.isHardwareColdBoot)
+    end)
+
+    it("syncs footer and settings switches without resetting an unsaved preset", function()
+        local setting
+        VS.AddTooltip = function(_, control, text)
+            if text:find("Dungeon Ready", 1, true) then setting = control end
+        end
+        VS:CreateOptionsFrame()
+        VS:CreateAutomationSettingsContents(CreateFrame("Frame"))
+        VS.automationInputName:SetText("Draft")
+        VS.lfgCheck:SetChecked(true)
+        VS.lfgCheck:GetScript("OnClick")(VS.lfgCheck)
+        assert.is_true(setting:GetChecked())
+        setting:SetChecked(false)
+        setting:GetScript("OnClick")(setting)
+        assert.is_false(VS.lfgCheck:GetChecked())
+        assert.equal("Draft", VS.automationInputName:GetText())
     end)
 
     it("adjusts the saved microphone level while soft-muted and restores it on unmute", function()

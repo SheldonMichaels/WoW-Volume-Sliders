@@ -95,8 +95,8 @@ function VS:InitializeSettings()
 
     -- Event Hooks for Lazy UI Updates
     triggerFrame:SetScript("OnShow", function(self)
-        if VS.RefreshTriggerSettings then
-            VS:RefreshTriggerSettings()
+        if VS.RefreshAutomationChecks then
+            VS:RefreshAutomationChecks()
         end
         if VS.RefreshAutomationProfiles then
             VS:RefreshAutomationProfiles()

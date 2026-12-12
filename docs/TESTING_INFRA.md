@@ -10,6 +10,7 @@ This addon uses a layered testing pipeline:
 
 - `luacheck VolumeSliders spec`
 - `busted . --verbose`
+- `busted . --verbose --shuffle --seed=31415` checks test isolation in a reproducible order.
 - `busted . --verbose --coverage` (requires `luacov`)
 - `luacov` (generates `luacov.report.out`)
 
@@ -41,7 +42,7 @@ Reset `VolumeSlidersMMDB`, session state, and any global hooks in `before_each()
 
 ## Mock Environment (`spec/setup.lua`)
 
-WoW APIs are mocked in `spec/setup.lua`, which is loaded automatically via `.busted`.
+The `.busted` helper loads `spec/setup.lua` as the module `spec.setup`. This lets specs requiring the same module share the clock reset hook. Each example starts at time zero with no pending callbacks. Use `AdvanceTime(seconds)` to exercise timers within a test.
 
 Key mock areas:
 
