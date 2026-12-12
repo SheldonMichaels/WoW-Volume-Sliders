@@ -98,9 +98,20 @@ function VS:CreateOptionsFrame()
         end
     end
 
+    local function RefreshLockTooltip()
+        if db.toggles.isLocked then
+            GameTooltip:SetText("Window Locked\n\nClick to unlock and move freely.", nil, nil, nil, nil, true)
+        else
+            GameTooltip:SetText("Window Unlocked\n\nClick to lock to minimap button.", nil, nil, nil, nil, true)
+        end
+        GameTooltip:Show()
+    end
+
     lockBtn:SetScript("OnClick", function()
         db.toggles.isLocked = not db.toggles.isLocked
         UpdateLockIcon()
+        -- Unlocking can leave the pointer on the button without another OnEnter.
+        if GameTooltip:GetOwner() == lockBtn then RefreshLockTooltip() end
         if db.toggles.isLocked then
             VS:Reposition()
         else
@@ -113,12 +124,7 @@ function VS:CreateOptionsFrame()
 
     lockBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        if db.toggles.isLocked then
-            GameTooltip:SetText("Window Locked\n\nClick to unlock and move freely.", nil, nil, nil, nil, true)
-        else
-            GameTooltip:SetText("Window Unlocked\n\nClick to lock to minimap button.", nil, nil, nil, nil, true)
-        end
-        GameTooltip:Show()
+        RefreshLockTooltip()
     end)
     lockBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
     UpdateLockIcon()

@@ -220,6 +220,27 @@ describe("PopupFrame behavioral tests", function()
         assert.are.equal("Unlocked", lockBtn:GetText())
     end)
 
+    it("refreshes the lock tooltip on click only while the button owns it", function()
+        local button = _G.VolumeSlidersFrameLockButton
+        local tooltip = _G.GameTooltip
+        local owner, text
+        finally(function() _G.GameTooltip = tooltip end)
+        _G.GameTooltip = {
+            SetOwner = function(_, frame) owner = frame end,
+            GetOwner = function() return owner end,
+            SetText = function(_, value) text = value end,
+            Show = function() end,
+        }
+        button:GetScript("OnClick")(button)
+        button:GetScript("OnEnter")(button)
+        assert.matches("Window Locked", text)
+        button:GetScript("OnClick")(button)
+        assert.matches("Window Unlocked", text)
+        owner, text = VS.container, "Unrelated"
+        button:GetScript("OnClick")(button)
+        assert.equal("Unrelated", text)
+    end)
+
     it("applies the saved color and opacity on first construction", function()
         assert.same({0.2, 0.3, 0.4, 0.25}, {VS.windowBg.r, VS.windowBg.g, VS.windowBg.b, VS.windowBg.a})
     end)
